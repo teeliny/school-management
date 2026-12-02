@@ -2045,6 +2045,11 @@ enum DiscountRequestStatus {
   PENDING
   APPROVED
   REJECTED
+  // Super-Admin undid an APPROVED discount (DiscountRequestService.reverse):
+  // its DISCOUNT line item is removed and the invoice recomputed. The row
+  // itself is kept, with reversedBy/At/reason, as the record of what was
+  // granted and why it was withdrawn.
+  REVERSED
 }
 
 // PRD FR7.8/ARCHITECTURE §10.3, Phase 5 Slice 2d: Bursar raises against a
@@ -2078,7 +2083,18 @@ model DiscountRequest {
   reviewedByUserId   String?
   reviewedAt         DateTime?
   rejectionReason    String?
+  // Super-Admin reversal of an APPROVED request — kept separate from the
+  // reviewedBy/At fields so reversing doesn't overwrite who approved it
+  // (same split as Payment.reversedByUserId vs reviewedByUserId).
+  reversedByUserId   String?
+  reversedAt         DateTime?
+  reversalReason     String?
   createdAt          DateTime              @default(now())
+
+  // The DISCOUNT line approve() created — what reverse() removes. Null for
+  // requests approved before this link existed (reverse() falls back to
+  // matching the line), and for PENDING/REJECTED/REVERSED requests.
+  invoiceLineItem InvoiceLineItem?
 
   @@map("discount_requests")
 }
@@ -2095,6 +2111,12 @@ model InvoiceLineItem {
   // Negative for DISCOUNT.
   amount         Decimal             @db.Decimal(12, 2)
   description    String
+  // Set on a DISCOUNT line created by DiscountRequestService.approve, so
+  // reverse() can remove exactly that line. The applied amount was computed
+  // against the invoice total at approval time, which can change later (a
+  // SUPPLEMENTARY invoice grows with each opt-in), so it can't be re-derived.
+  discountRequestId String?          @unique
+  discountRequest   DiscountRequest? @relation(fields: [discountRequestId], references: [id], onDelete: SetNull)
 
   @@map("invoice_line_items")
 }
@@ -2267,6 +2289,7 @@ enum NotificationType {
   PAYMENT_RECEIVED
   DISCOUNT_REQUEST_APPROVED
   DISCOUNT_REQUEST_REJECTED
+  DISCOUNT_REQUEST_REVERSED
   MANUAL_PAYMENT_APPROVED
   MANUAL_PAYMENT_REJECTED
   PAYMENT_REVERSED

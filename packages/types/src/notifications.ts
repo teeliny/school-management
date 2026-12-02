@@ -12,6 +12,7 @@ export type NotificationType =
   | "PAYMENT_RECEIVED"
   | "DISCOUNT_REQUEST_APPROVED"
   | "DISCOUNT_REQUEST_REJECTED"
+  | "DISCOUNT_REQUEST_REVERSED"
   | "MANUAL_PAYMENT_APPROVED"
   | "MANUAL_PAYMENT_REJECTED"
   | "PAYMENT_REVERSED"
@@ -101,6 +102,13 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: DefaultNotificationTemplate[] = [
     channel: "IN_APP",
     subject: "Discount request rejected",
     bodyTemplate: "The discount request for {{studentName}}'s invoice was rejected: {{reason}}.",
+    isCritical: false,
+  },
+  {
+    key: "DISCOUNT_REQUEST_REVERSED",
+    channel: "IN_APP",
+    subject: "Discount reversed",
+    bodyTemplate: "The discount approved for {{studentName}}'s invoice was reversed: {{reason}}.",
     isCritical: false,
   },
   {

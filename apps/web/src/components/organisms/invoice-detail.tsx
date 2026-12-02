@@ -217,7 +217,13 @@ export function InvoiceDetail({
       {canManageFees && (
         <div className="border-t border-border pt-3">
           <p className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">Discount requests</p>
-          <InvoiceDiscountRequestsList invoiceId={invoiceId} refreshKey={discountRequestsRefreshKey} viewer={viewer} />
+          <InvoiceDiscountRequestsList
+            invoiceId={invoiceId}
+            refreshKey={discountRequestsRefreshKey}
+            viewer={viewer}
+            isSuperAdmin={isSuperAdmin}
+            onReversed={load}
+          />
         </div>
       )}
     </div>

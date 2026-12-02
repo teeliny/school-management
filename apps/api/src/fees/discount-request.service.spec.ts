@@ -137,7 +137,7 @@ describe("DiscountRequestService.approve / reject (PRD FR7.8)", () => {
       data: expect.objectContaining({ status: "APPROVED", reviewedByUserId: "super-1" }),
     });
     expect(prisma.__tx.invoiceLineItem.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ invoiceId: "invoice-1", type: "DISCOUNT", amount: -500 }),
+      data: expect.objectContaining({ invoiceId: "invoice-1", type: "DISCOUNT", amount: -500, discountRequestId: "discount-request-1" }),
     });
     expect(prisma.__tx.invoice.update).toHaveBeenCalledWith({ where: { id: "invoice-1" }, data: { status: "UNPAID" } });
     expect(result.outstandingBalance).toBe(4500);
@@ -306,5 +306,88 @@ describe("DiscountRequestService.update (Bursar edits a request before Super-Adm
     updateMany.mockResolvedValue({ count: 0 });
 
     await expect(service.update("discount-request-1", { reason: "x" } as never, BURSAR)).rejects.toThrow(/already been reviewed/);
+  });
+});
+
+describe("DiscountRequestService.reverse (Super-Admin undoes an approved discount)", () => {
+  let prisma: ReturnType<typeof buildPrismaMock>;
+  let service: DiscountRequestService;
+  let notifications: { notify: jest.Mock };
+  let tx: Record<string, Record<string, jest.Mock>>;
+
+  const DISCOUNT_LINE = { id: "line-discount", type: "DISCOUNT", amount: -500, description: "10% discount — Sibling discount", feeStructureId: null, discountRequestId: "discount-request-1" };
+  const FEE_LINE = { id: "line-fee", type: "FEE", amount: 5000, description: "Tuition", feeStructureId: "fs-1", discountRequestId: null };
+
+  const approved = (overrides: Record<string, unknown> = {}) => ({
+    id: "discount-request-1",
+    type: "PERCENTAGE",
+    value: 10,
+    reason: "Sibling discount",
+    status: "APPROVED",
+    feeStructureId: null,
+    feeStructure: null,
+    requestedByStaff: { userId: "bursar-user-1" },
+    invoiceLineItem: DISCOUNT_LINE,
+    invoice: buildInvoice({ lineItems: [FEE_LINE, DISCOUNT_LINE], payments: [{ status: "SUCCESSFUL", amount: 4500 }] }),
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    prisma = buildPrismaMock();
+    ({ service, notifications } = buildService(prisma) as { service: DiscountRequestService; notifications: { notify: jest.Mock } });
+    tx = prisma.__tx as unknown as Record<string, Record<string, jest.Mock>>;
+    tx.discountRequest!.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    tx.discountRequest!.findUniqueOrThrow = jest.fn().mockResolvedValue({ id: "discount-request-1", status: "REVERSED" });
+    tx.invoiceLineItem!.delete = jest.fn().mockResolvedValue({});
+  });
+
+  it("marks it REVERSED, removes its discount line and recomputes the invoice (a PAID invoice drops to PARTIAL)", async () => {
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(approved());
+
+    const result = await service.reverse("discount-request-1", "super-1", "Granted in error");
+
+    expect(tx.discountRequest!.updateMany).toHaveBeenCalledWith({
+      where: { id: "discount-request-1", status: "APPROVED" },
+      data: expect.objectContaining({ status: "REVERSED", reversedByUserId: "super-1", reversalReason: "Granted in error" }),
+    });
+    expect(tx.invoiceLineItem!.delete).toHaveBeenCalledWith({ where: { id: "line-discount" } });
+    expect(tx.invoice!.update).toHaveBeenCalledWith({ where: { id: "invoice-1" }, data: { status: "PARTIAL" } });
+    expect(result.outstandingBalance).toBe(500);
+    expect(notifications.notify).toHaveBeenCalledWith("bursar-user-1", "DISCOUNT_REQUEST_REVERSED", {
+      studentName: expect.any(String),
+      reason: "Granted in error",
+    });
+  });
+
+  it("finds the line of a request approved before the line link existed, by its description", async () => {
+    const legacyLine = { ...DISCOUNT_LINE, id: "line-legacy", discountRequestId: null };
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(
+      approved({ invoiceLineItem: null, invoice: buildInvoice({ lineItems: [FEE_LINE, legacyLine], payments: [] }) }),
+    );
+
+    await service.reverse("discount-request-1", "super-1", "Granted in error");
+
+    expect(tx.invoiceLineItem!.delete).toHaveBeenCalledWith({ where: { id: "line-legacy" } });
+  });
+
+  it("refuses when no matching line can be found", async () => {
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(approved({ invoiceLineItem: null, invoice: buildInvoice({ lineItems: [FEE_LINE] }) }));
+
+    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/Couldn't find/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(["PENDING", "REJECTED", "REVERSED"])("refuses a %s request", async (status) => {
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(approved({ status }));
+
+    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/Only an APPROVED/);
+  });
+
+  it("refuses a concurrent second reversal without removing the line", async () => {
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(approved());
+    tx.discountRequest!.updateMany!.mockResolvedValue({ count: 0 });
+
+    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/already been reversed/);
+    expect(tx.invoiceLineItem!.delete).not.toHaveBeenCalled();
   });
 });

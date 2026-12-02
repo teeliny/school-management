@@ -13,6 +13,7 @@ import { NotificationService } from "../notifications/notification";
 import { RaiseDiscountRequestDto } from "./dto/raise-discount-request.dto";
 import { RejectDiscountRequestDto } from "./dto/reject-discount-request.dto";
 import { UpdateDiscountRequestDto } from "./dto/update-discount-request.dto";
+import { ReverseDiscountRequestDto } from "./dto/reverse-discount-request.dto";
 import { BulkWaiveFeeDto } from "./dto/bulk-waive-fee.dto";
 import { assertIsFeeRequestRaiser } from "./fee-request-ownership";
 
@@ -20,6 +21,23 @@ const DISCOUNT_REQUEST_DETAIL_INCLUDE = {
   invoice: { include: { student: { include: { user: true } } } },
   feeStructure: true,
 } satisfies Prisma.DiscountRequestInclude;
+
+/**
+ * The DISCOUNT line item's description approve() writes. A fee waiver names
+ * the actual fee rather than the generic phrasing (bulkRaiseFeeWaiver always
+ * uses FIXED_AMOUNT). Also used by reverse() to find the line of a request
+ * approved before InvoiceLineItem.discountRequestId existed.
+ */
+function discountLineDescription(request: {
+  type: DiscountRequestType;
+  value: Prisma.Decimal | number;
+  reason: string;
+  feeStructure: { name: string } | null;
+}): string {
+  if (request.feeStructure) return `${request.feeStructure.name} fee waived — ${request.reason}`;
+  const label = request.type === DiscountRequestType.PERCENTAGE ? `${Number(request.value)}% discount` : "Fixed discount";
+  return `${label} — ${request.reason}`;
+}
 
 @Injectable()
 export class DiscountRequestService {
@@ -221,14 +239,7 @@ export class DiscountRequestService {
         ? (Number(discountRequest.value) / 100) * Number(invoice.totalAmount)
         : Number(discountRequest.value);
     const discountLineAmount = -Math.round(rawAmount * 100) / 100;
-    // A fee-waiver request (feeStructureId set) gets a description naming
-    // the actual fee rather than the generic "Fixed discount" phrasing —
-    // matches how bulkRaiseFeeWaiver always uses FIXED_AMOUNT.
-    const description = discountRequest.feeStructure
-      ? `${discountRequest.feeStructure.name} fee waived — ${discountRequest.reason}`
-      : `${
-          discountRequest.type === DiscountRequestType.PERCENTAGE ? `${Number(discountRequest.value)}% discount` : "Fixed discount"
-        } — ${discountRequest.reason}`;
+    const description = discountLineDescription(discountRequest);
 
     const result = await this.prisma.$transaction(async (tx) => {
       const updatedDiscountRequest = await tx.discountRequest.update({
@@ -247,6 +258,7 @@ export class DiscountRequestService {
           amount: discountLineAmount,
           description,
           feeStructureId: discountRequest.feeStructureId,
+          discountRequestId: discountRequest.id,
         },
       });
 
@@ -293,6 +305,85 @@ export class DiscountRequestService {
     }
 
     return updated;
+  }
+
+  /**
+   * Super-Admin only (enforced in the controller). Undoes an APPROVED
+   * discount: removes the DISCOUNT line item approve() created and
+   * recomputes the invoice's status, in one transaction — so the invoice
+   * owes exactly what it would have without the discount (a PAID invoice
+   * can fall back to PARTIAL/UNPAID/OVERDUE). The request row stays, marked
+   * REVERSED with who/when/why, as the record of what was granted and
+   * withdrawn (same "keep the row, mark it" shape as
+   * PaymentService.reversePayment). Being REVERSED, it no longer blocks
+   * bulkRaiseFeeWaiver's duplicate check, so the fee can be waived again.
+   */
+  async reverse(id: string, reviewerUserId: string, reason: string) {
+    const discountRequest = await this.prisma.discountRequest.findUniqueOrThrow({
+      where: { id },
+      include: {
+        invoice: { include: { lineItems: true, payments: true, student: { include: { user: true } } } },
+        requestedByStaff: true,
+        feeStructure: true,
+        invoiceLineItem: true,
+      },
+    });
+    if (discountRequest.status !== DiscountRequestStatus.APPROVED) {
+      throw new BadRequestException("Only an APPROVED discount request can be reversed");
+    }
+
+    const invoice = discountRequest.invoice;
+    // A request approved before discountRequestId existed has no linked
+    // line — match it by the exact description approve() wrote, among
+    // unlinked DISCOUNT lines for the same fee (if any). Two identical
+    // descriptions on one invoice are interchangeable, so taking the first
+    // is safe.
+    const line =
+      discountRequest.invoiceLineItem ??
+      invoice.lineItems.find(
+        (li) =>
+          li.type === "DISCOUNT" &&
+          li.discountRequestId === null &&
+          li.feeStructureId === discountRequest.feeStructureId &&
+          li.description === discountLineDescription(discountRequest),
+      );
+    if (!line) {
+      throw new BadRequestException("Couldn't find this discount's line on the invoice, so it can't be reversed automatically");
+    }
+
+    const reversedAt = new Date();
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Conditional on still being APPROVED so two concurrent reversals
+      // can't both remove a line.
+      const { count } = await tx.discountRequest.updateMany({
+        where: { id, status: DiscountRequestStatus.APPROVED },
+        data: { status: DiscountRequestStatus.REVERSED, reversedByUserId: reviewerUserId, reversedAt, reversalReason: reason },
+      });
+      if (count === 0) {
+        throw new BadRequestException("This discount request has already been reversed");
+      }
+
+      await tx.invoiceLineItem.delete({ where: { id: line.id } });
+
+      const discountAmounts = invoice.lineItems.filter((li) => li.type === "DISCOUNT" && li.id !== line.id).map((li) => Number(li.amount));
+      const successfulPaymentAmounts = invoice.payments.filter((p) => p.status === "SUCCESSFUL").map((p) => Number(p.amount));
+      const outstandingBalance = computeOutstandingBalance(Number(invoice.totalAmount), discountAmounts, successfulPaymentAmounts);
+      const paidTotal = successfulPaymentAmounts.reduce((sum, amount) => sum + amount, 0);
+      const status = computeInvoiceStatus(outstandingBalance, paidTotal, invoice.dueDate, reversedAt);
+
+      await tx.invoice.update({ where: { id: invoice.id }, data: { status } });
+
+      const updatedDiscountRequest = await tx.discountRequest.findUniqueOrThrow({ where: { id } });
+      return { discountRequest: updatedDiscountRequest, invoiceStatus: status, outstandingBalance };
+    });
+
+    if (discountRequest.requestedByStaff) {
+      const studentName = formatPersonName(invoice.student.user);
+      await this.notifySafely(discountRequest.requestedByStaff.userId, "DISCOUNT_REQUEST_REVERSED", { studentName, reason });
+    }
+
+    return result;
   }
 
   async findAllForUser(
@@ -388,6 +479,16 @@ export class DiscountRequestController {
       throw new ForbiddenException("Only the Super-Admin can reject a discount request");
     }
     return this.service.reject(id, user.id, dto.rejectionReason);
+  }
+
+  /** Super-Admin-only carve-out — see approve()'s comment. */
+  @Patch(":id/reverse")
+  @Audited("DiscountRequest", "discountRequest")
+  reverse(@Param("id") id: string, @Body() dto: ReverseDiscountRequestDto, @CurrentUser() user: RequestUser) {
+    if (!user.roles.includes("SUPER_ADMIN")) {
+      throw new ForbiddenException("Only the Super-Admin can reverse a discount");
+    }
+    return this.service.reverse(id, user.id, dto.reason);
   }
 
   @Get()

@@ -23,6 +23,7 @@ const FILTERABLE_TYPES: { value: NotificationType; label: string }[] = [
   { value: "PAYMENT_RECEIVED", label: "Payment received" },
   { value: "DISCOUNT_REQUEST_APPROVED", label: "Discount approved" },
   { value: "DISCOUNT_REQUEST_REJECTED", label: "Discount rejected" },
+  { value: "DISCOUNT_REQUEST_REVERSED", label: "Discount reversed" },
   { value: "MANUAL_PAYMENT_APPROVED", label: "Bank transfer approved" },
   { value: "MANUAL_PAYMENT_REJECTED", label: "Bank transfer rejected" },
   { value: "ADMISSION_INQUIRY_RECEIVED", label: "Admission inquiry" },
