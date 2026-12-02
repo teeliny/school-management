@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Logger, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { DiscountRequestStatus, DiscountRequestType, NotificationType, Prisma } from "@prisma/client";
+import { DiscountRequestStatus, DiscountRequestType, type InvoiceLineItem, NotificationType, Prisma } from "@prisma/client";
 import { computeInvoiceStatus, computeOutstandingBalance, formatPersonName } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -333,22 +333,11 @@ export class DiscountRequestService {
     }
 
     const invoice = discountRequest.invoice;
-    // A request approved before discountRequestId existed has no linked
-    // line — match it by the exact description approve() wrote, among
-    // unlinked DISCOUNT lines for the same fee (if any). Two identical
-    // descriptions on one invoice are interchangeable, so taking the first
-    // is safe.
-    const line =
-      discountRequest.invoiceLineItem ??
-      invoice.lineItems.find(
-        (li) =>
-          li.type === "DISCOUNT" &&
-          li.discountRequestId === null &&
-          li.feeStructureId === discountRequest.feeStructureId &&
-          li.description === discountLineDescription(discountRequest),
-      );
+    const line = discountRequest.invoiceLineItem ?? this.findLegacyDiscountLine(discountRequest, invoice);
     if (!line) {
-      throw new BadRequestException("Couldn't find this discount's line on the invoice, so it can't be reversed automatically");
+      throw new BadRequestException(
+        "Couldn't identify this discount's line on the invoice with certainty, so it can't be reversed automatically",
+      );
     }
 
     const reversedAt = new Date();
@@ -384,6 +373,48 @@ export class DiscountRequestService {
     }
 
     return result;
+  }
+
+  /**
+   * For a request approved before InvoiceLineItem.discountRequestId existed:
+   * find its DISCOUNT line by the exact description approve() wrote AND the
+   * amount it applied. The description alone isn't enough — a FIXED_AMOUNT
+   * description ("Fixed discount — <reason>") doesn't include the amount, so
+   * two fixed discounts with the same reason are indistinguishable by it
+   * (a description-only match once reversed the wrong one). Candidates must
+   * also be unlinked (a linked line belongs to some other request). Only
+   * lines identical in both description and amount are interchangeable;
+   * anything else returns null and the caller refuses rather than guessing.
+   * A PERCENTAGE amount is re-derived from the invoice's current total, so
+   * if that total changed since approval (a SUPPLEMENTARY invoice grows with
+   * each opt-in) nothing matches and it's refused too.
+   */
+  private findLegacyDiscountLine(
+    discountRequest: {
+      type: DiscountRequestType;
+      value: Prisma.Decimal;
+      reason: string;
+      feeStructureId: string | null;
+      feeStructure: { name: string } | null;
+    },
+    invoice: { totalAmount: Prisma.Decimal; lineItems: InvoiceLineItem[] },
+  ): InvoiceLineItem | null {
+    const rawAmount =
+      discountRequest.type === DiscountRequestType.PERCENTAGE
+        ? (Number(discountRequest.value) / 100) * Number(invoice.totalAmount)
+        : Number(discountRequest.value);
+    const expectedAmount = -Math.round(rawAmount * 100) / 100;
+    const description = discountLineDescription(discountRequest);
+
+    const candidates = invoice.lineItems.filter(
+      (li) =>
+        li.type === "DISCOUNT" &&
+        li.discountRequestId === null &&
+        li.feeStructureId === discountRequest.feeStructureId &&
+        li.description === description &&
+        Math.abs(Number(li.amount) - expectedAmount) < 0.005,
+    );
+    return candidates[0] ?? null;
   }
 
   async findAllForUser(

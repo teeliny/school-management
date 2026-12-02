@@ -370,10 +370,33 @@ describe("DiscountRequestService.reverse (Super-Admin undoes an approved discoun
     expect(tx.invoiceLineItem!.delete).toHaveBeenCalledWith({ where: { id: "line-legacy" } });
   });
 
+  it("never removes a same-description legacy line with a different amount (fixed discounts with the same reason)", async () => {
+    const fixed = { type: "FIXED_AMOUNT", value: 67500, reason: "Sibling discount" };
+    const otherLine = { id: "line-25k", type: "DISCOUNT", amount: -25000, description: "Fixed discount — Sibling discount", feeStructureId: null, discountRequestId: null };
+    const ownLine = { id: "line-67k", type: "DISCOUNT", amount: -67500, description: "Fixed discount — Sibling discount", feeStructureId: null, discountRequestId: null };
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(
+      approved({ ...fixed, invoiceLineItem: null, invoice: buildInvoice({ totalAmount: 200000, lineItems: [FEE_LINE, otherLine, ownLine], payments: [] }) }),
+    );
+
+    await service.reverse("discount-request-1", "super-1", "Granted in error");
+
+    expect(tx.invoiceLineItem!.delete).toHaveBeenCalledWith({ where: { id: "line-67k" } });
+  });
+
+  it("refuses a legacy request whose description matches but whose amount doesn't", async () => {
+    const line = { id: "line-25k", type: "DISCOUNT", amount: -25000, description: "Fixed discount — Sibling discount", feeStructureId: null, discountRequestId: null };
+    prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(
+      approved({ type: "FIXED_AMOUNT", value: 67500, invoiceLineItem: null, invoice: buildInvoice({ lineItems: [FEE_LINE, line], payments: [] }) }),
+    );
+
+    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/Couldn't identify/);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it("refuses when no matching line can be found", async () => {
     prisma.discountRequest.findUniqueOrThrow.mockResolvedValue(approved({ invoiceLineItem: null, invoice: buildInvoice({ lineItems: [FEE_LINE] }) }));
 
-    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/Couldn't find/);
+    await expect(service.reverse("discount-request-1", "super-1", "x")).rejects.toThrow(/Couldn't identify/);
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
