@@ -141,7 +141,7 @@ describe("TermReportCardService.publish — FULL_TERM completeness gate (PRD FR4
   let service: TermReportCardService;
   let notifications: { notify: jest.Mock };
 
-  const STUDENT = { currentClass: { id: "arm-1", classLevelId: "level-1" } };
+  const STUDENT = { currentClass: { id: "arm-1", classLevelId: "level-1", classLevel: { category: "JSS" } } };
   const TERM = { id: "term-1", academicSessionId: "session-1" };
 
   beforeEach(() => {
@@ -178,6 +178,20 @@ describe("TermReportCardService.publish — FULL_TERM completeness gate (PRD FR4
     prisma.skillRating.findMany.mockResolvedValue([{ skillAssessmentItemId: "skill-1" }]);
     prisma.reportComment.findFirst.mockResolvedValue({ id: "comment-1" });
   }
+
+  it("only requires skill items that apply to the student's class group (unrestricted or including it)", async () => {
+    mockAllComplete();
+    prisma.termReportCard.update.mockResolvedValue({ id: "rc-1", status: TermReportCardStatus.PUBLISHED });
+
+    await service.publish("rc-1");
+
+    expect(prisma.skillAssessmentItem.findMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        isActive: true,
+        group: { OR: [{ classLevelCategories: { none: {} } }, { classLevelCategories: { some: { classLevelCategory: "JSS" } } }] },
+      }),
+    });
+  });
 
   it("publishes once every required piece is present", async () => {
     mockAllComplete();
@@ -268,6 +282,9 @@ describe("TermReportCardService.classReadiness / generateForClass", () => {
       buildStorageMock() as never,
     );
     prisma.term.findUniqueOrThrow.mockResolvedValue(TERM);
+    (prisma as unknown as { classArm: { findUniqueOrThrow: jest.Mock } }).classArm = {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "arm-1", classLevel: { category: "JSS" } }),
+    };
     prisma.studentProfile.findMany.mockResolvedValue([STUDENT_A, STUDENT_B]);
     prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
       { studentId: "student-a", subjectId: "subj-1" },
@@ -554,7 +571,7 @@ describe("TermReportCardService.publishAll (Report Cards page \"Publish all\")",
 
   it("skips (doesn't force-publish) a FULL_TERM card that fails the FR4.7 gate, and notifies guardians for one that passes", async () => {
     prisma.termReportCard.findMany.mockResolvedValue([card("ok", TermReportCardType.FULL_TERM), card("bad", TermReportCardType.FULL_TERM)]);
-    prisma.studentProfile.findUniqueOrThrow.mockResolvedValue({ currentClass: { id: "arm-1" } });
+    prisma.studentProfile.findUniqueOrThrow.mockResolvedValue({ currentClass: { id: "arm-1", classLevel: { category: "JSS" } } });
     prisma.studentSubjectEnrollment.findMany.mockResolvedValue([{ subjectId: "subj-1" }]);
     prisma.subjectTermResult.findMany.mockResolvedValue([{ subjectId: "subj-1" }]);
     prisma.skillAssessmentItem.findMany.mockResolvedValue([]);

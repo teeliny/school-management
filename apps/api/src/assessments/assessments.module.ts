@@ -13,6 +13,7 @@ import { ReportCommentController, ReportCommentService } from "./report-comment"
 import { BroadsheetController, BroadsheetService } from "./broadsheet";
 import { CommentSuggestionController, CommentSuggestionService } from "./comment-suggestion";
 import { CommentLlmGenerator } from "./comment-llm";
+import { ReportCommentAutoController, ReportCommentAutoGenerator } from "./comment-auto-generate";
 import { StaffAssignmentsModule } from "../staff-assignments/staff-assignments.module";
 import { SubjectModule } from "../subjects/subject.module";
 import { NotificationsModule } from "../notifications/notifications.module";
@@ -40,6 +41,7 @@ import { NotificationsModule } from "../notifications/notifications.module";
     SkillRatingController,
     ReportCommentController,
     CommentSuggestionController,
+    ReportCommentAutoController,
     BroadsheetController,
   ],
   providers: [
@@ -54,6 +56,7 @@ import { NotificationsModule } from "../notifications/notifications.module";
     ReportCommentService,
     CommentSuggestionService,
     CommentLlmGenerator,
+    ReportCommentAutoGenerator,
     BroadsheetService,
   ],
   // BroadsheetService is consumed directly by DashboardModule's Principal/

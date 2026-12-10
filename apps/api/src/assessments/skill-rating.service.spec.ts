@@ -33,11 +33,13 @@ describe("SkillRatingService.rate (PRD §3.6 — CLASS_TEACHER + ReportWindow ga
   let prisma: ReturnType<typeof buildPrismaMock>;
   let staffAssignments: ReturnType<typeof buildStaffAssignmentsMock>;
   let service: SkillRatingService;
+  let autoComments: { ensureClassTeacher: jest.Mock };
 
   beforeEach(() => {
     prisma = buildPrismaMock();
     staffAssignments = buildStaffAssignmentsMock();
-    service = new SkillRatingService(prisma as never, staffAssignments as never);
+    autoComments = { ensureClassTeacher: jest.fn().mockResolvedValue(null) };
+    service = new SkillRatingService(prisma as never, staffAssignments as never, autoComments as never);
     prisma.studentProfile.findUniqueOrThrow.mockResolvedValue({
       currentClass: { id: "arm-1", classLevel: { category: "JSS" } },
     });
@@ -57,6 +59,25 @@ describe("SkillRatingService.rate (PRD §3.6 — CLASS_TEACHER + ReportWindow ga
     expect(prisma.skillRating.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ create: expect.objectContaining({ ratedByStaffId: "staff-1" }) }),
     );
+  });
+
+  it("asks the auto generator for the class-teacher comment after saving (it decides whether the set is complete)", async () => {
+    staffAssignments.findActiveAssignment.mockResolvedValue({ staffId: "staff-1" });
+    prisma.reportWindow.findFirst.mockResolvedValue({ status: ReportWindowStatus.OPEN });
+    prisma.skillRating.upsert.mockResolvedValue({ id: "rating-1" });
+
+    await service.rate(buildDto(), USER, false);
+
+    expect(autoComments.ensureClassTeacher).toHaveBeenCalledWith("student-1", "term-1");
+  });
+
+  it("still returns the saved rating when comment generation fails", async () => {
+    staffAssignments.findActiveAssignment.mockResolvedValue({ staffId: "staff-1" });
+    prisma.reportWindow.findFirst.mockResolvedValue({ status: ReportWindowStatus.OPEN });
+    prisma.skillRating.upsert.mockResolvedValue({ id: "rating-1" });
+    autoComments.ensureClassTeacher.mockRejectedValue(new Error("LLM down"));
+
+    await expect(service.rate(buildDto(), USER, false)).resolves.toEqual({ id: "rating-1" });
   });
 
   it("rejects a caller who is not the class teacher for this student", async () => {

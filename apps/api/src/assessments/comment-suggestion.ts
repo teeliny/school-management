@@ -109,6 +109,51 @@ export class CommentSuggestionService {
     return { ...result, band, average: Math.round(average * 100) / 100 };
   }
 
+  /**
+   * Server-side generation for ReportCommentAutoGenerator: no auth or
+   * report-window checks (the generator decides when it runs). Returns the
+   * top suggestion, through the same LLM-then-template path and
+   * isAcceptableComment filter as suggest().
+   */
+  async generateComment(
+    studentId: string,
+    termId: string,
+    input: { commentType: "CLASS_TEACHER"; skills: SkillSummary } | { commentType: "PRINCIPAL"; band: PerformanceBand },
+  ): Promise<string | null> {
+    const student = await this.prisma.studentProfile.findUniqueOrThrow({
+      where: { id: studentId },
+      include: { user: { select: { firstName: true, gender: true } } },
+    });
+    const firstName = student.user.firstName.trim();
+    const pronouns = pronounsFor(student.user.gender);
+    const ctx = { firstName, pronouns, seed: `${studentId}:${termId}:auto` };
+    const result =
+      input.commentType === "CLASS_TEACHER"
+        ? await this.withLlm(classTeacherSuggestions(input.skills, ctx, SUGGESTION_COUNT), {
+            commentType: "CLASS_TEACHER",
+            firstName,
+            pronouns,
+            skills: input.skills,
+          })
+        : await this.withLlm(principalSuggestions(input.band, ctx, SUGGESTION_COUNT), {
+            commentType: "PRINCIPAL",
+            firstName,
+            pronouns,
+            band: input.band,
+          });
+    return result.suggestions[0] ?? null;
+  }
+
+  /** The student's saved ratings as a strengths/satisfactory/weak summary, or null if no RATING-type skill is rated yet. */
+  async savedSkillSummary(studentId: string, termId: string): Promise<SkillSummary | null> {
+    try {
+      return await this.skillSummary({ studentId, termId });
+    } catch (error) {
+      if (error instanceof BadRequestException) return null;
+      throw error;
+    }
+  }
+
   /** LLM suggestions first (when enabled and valid), topped up from templates. */
   private async withLlm(
     templates: string[],
@@ -129,7 +174,7 @@ export class CommentSuggestionService {
     return { suggestions, source: "llm" };
   }
 
-  private async skillSummary(dto: CommentSuggestionDto): Promise<SkillSummary> {
+  private async skillSummary(dto: Pick<CommentSuggestionDto, "studentId" | "termId" | "skillRatings">): Promise<SkillSummary> {
     let rated: { name: string; rating: SkillRatingValue; order: number }[];
     if (dto.skillRatings) {
       const items = await this.prisma.skillAssessmentItem.findMany({
@@ -201,7 +246,7 @@ export class CommentSuggestionService {
    * TermReportCardService's publish gate). The average is the broadsheet's
    * `overallAverage`, i.e. exactly the figure the principal panel shows.
    */
-  private async completedAverage(studentId: string, termId: string, classArmId: string | null): Promise<number> {
+  async completedAverage(studentId: string, termId: string, classArmId: string | null): Promise<number> {
     if (!classArmId) {
       throw new BadRequestException("Student has no current class");
     }

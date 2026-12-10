@@ -28,6 +28,7 @@ import {
 } from "@prisma/client";
 import { formatPersonName, QUEUE_NAMES, reportCardPdfKey, type ReportCardGenerationJob } from "@school/types";
 import { studentInTermWhere } from "../common/student-status-scope";
+import { requiredSkillItemsWhere } from "./skill-applicability";
 import { PrismaService } from "../prisma/prisma.service";
 import { hashToken } from "../common/crypto/token";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -291,7 +292,7 @@ export class TermReportCardService {
   private async assertFullTermPublishGate(studentId: string, termId: string): Promise<void> {
     const student = await this.prisma.studentProfile.findUniqueOrThrow({
       where: { id: studentId },
-      include: { currentClass: true },
+      include: { currentClass: { include: { classLevel: true } } },
     });
     if (!student.currentClass) {
       throw new BadRequestException("Student has no current class — cannot publish a full-term report card");
@@ -310,7 +311,7 @@ export class TermReportCardService {
     }
 
     const activeSkillItems = await this.prisma.skillAssessmentItem.findMany({
-      where: { academicSessionId: term.academicSessionId, isActive: true },
+      where: requiredSkillItemsWhere(term.academicSessionId, student.currentClass.classLevel.category),
     });
     const ratings = await this.prisma.skillRating.findMany({ where: { studentId, termId } });
     const missingSkills = activeSkillItems.filter((item) => !ratings.some((r) => r.skillAssessmentItemId === item.id));
@@ -342,6 +343,7 @@ export class TermReportCardService {
    */
   async classReadiness(classArmId: string, termId: string): Promise<{ totalStudents: number; students: ClassReadinessEntry[] }> {
     const term = await this.prisma.term.findUniqueOrThrow({ where: { id: termId } });
+    const classArm = await this.prisma.classArm.findUniqueOrThrow({ where: { id: classArmId }, include: { classLevel: true } });
     const students = await this.prisma.studentProfile.findMany({
       where: { currentClassId: classArmId, ...studentInTermWhere(term.endDate) },
       include: { user: true },
@@ -353,7 +355,7 @@ export class TermReportCardService {
         where: { studentId: { in: studentIds }, classArmId, termId, status: EnrollmentStatus.ACTIVE },
       }),
       this.prisma.subjectTermResult.findMany({ where: { studentId: { in: studentIds }, termId } }),
-      this.prisma.skillAssessmentItem.findMany({ where: { academicSessionId: term.academicSessionId, isActive: true } }),
+      this.prisma.skillAssessmentItem.findMany({ where: requiredSkillItemsWhere(term.academicSessionId, classArm.classLevel.category) }),
       this.prisma.skillRating.findMany({ where: { studentId: { in: studentIds }, termId } }),
       this.prisma.reportComment.findMany({
         where: {

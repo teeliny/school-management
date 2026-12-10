@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Post, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Logger, Post, Query, UseGuards } from "@nestjs/common";
 import { AssignmentType, ClassLevelCategory, ReportWindowStatus, SkillGroupValueType } from "@prisma/client";
 import { studentInTermWhere } from "../common/student-status-scope";
 import { PrismaService } from "../prisma/prisma.service";
@@ -9,12 +9,16 @@ import type { RequestUser } from "../auth/jwt.strategy";
 import { AbilityFactory } from "../casl/ability.factory";
 import { StaffAssignmentService } from "../staff-assignments/staff-assignment";
 import { CreateSkillRatingDto } from "./dto/skill-rating.dto";
+import { ReportCommentAutoGenerator } from "./comment-auto-generate";
 
 @Injectable()
 export class SkillRatingService {
+  private readonly logger = new Logger(SkillRatingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly staffAssignments: StaffAssignmentService,
+    private readonly autoComments: ReportCommentAutoGenerator,
   ) {}
 
   /**
@@ -98,7 +102,7 @@ export class SkillRatingService {
     const rating = item.group.valueType === SkillGroupValueType.RATING ? dto.rating : null;
     const rangeText = item.group.valueType === SkillGroupValueType.RANGE_TEXT ? dto.rangeText : null;
 
-    return this.prisma.skillRating.upsert({
+    const saved = await this.prisma.skillRating.upsert({
       where: {
         studentId_termId_skillAssessmentItemId: {
           studentId: dto.studentId,
@@ -109,6 +113,19 @@ export class SkillRatingService {
       create: { studentId: dto.studentId, termId: dto.termId, skillAssessmentItemId: dto.skillAssessmentItemId, rating, rangeText, ratedByStaffId },
       update: { rating, rangeText, ratedByStaffId },
     });
+
+    // The write that completes this student's skills generates their
+    // CLASS_TEACHER comment server-side (ReportCommentAutoGenerator), so it
+    // doesn't depend on the browser staying open. Awaited so the page can
+    // read the comment back once its saves resolve; a generation failure
+    // never fails the rating itself (the sweep retries).
+    try {
+      await this.autoComments.ensureClassTeacher(dto.studentId, dto.termId);
+    } catch (error) {
+      this.logger.warn(`Auto class-teacher comment failed for student ${dto.studentId}: ${String(error)}`);
+    }
+
+    return saved;
   }
 
   findAll(filters: { studentId?: string; termId?: string }) {
