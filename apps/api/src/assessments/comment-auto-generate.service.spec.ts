@@ -17,6 +17,7 @@ const FULL_RATINGS = [
 
 function buildPrismaMock() {
   return {
+    schoolProfile: { findFirst: jest.fn().mockResolvedValue({ autoReportCommentsEnabled: true }) },
     studentProfile: { findUniqueOrThrow: jest.fn().mockResolvedValue(STUDENT), findMany: jest.fn().mockResolvedValue([]) },
     skillAssessmentItem: { findMany: jest.fn().mockResolvedValue(RATING_ITEMS) },
     skillRating: { findMany: jest.fn().mockResolvedValue(FULL_RATINGS) },
@@ -52,6 +53,37 @@ describe("ReportCommentAutoGenerator", () => {
     suggestions = buildSuggestionsMock();
     broadsheet = { build: jest.fn() };
     generator = new ReportCommentAutoGenerator(prisma as never, suggestions as never, broadsheet as never);
+  });
+
+  describe("Super-Admin on/off switch", () => {
+    beforeEach(() => {
+      prisma.schoolProfile.findFirst.mockResolvedValue({ autoReportCommentsEnabled: false });
+    });
+
+    it("ensureClassTeacher only returns what's on file while switched off", async () => {
+      prisma.reportComment.findFirst.mockResolvedValue({ id: "comment-1", comment: "Existing" });
+
+      await expect(generator.ensureClassTeacher("student-1", "term-1")).resolves.toMatchObject({ comment: "Existing" });
+      expect(suggestions.generateComment).not.toHaveBeenCalled();
+      expect(prisma.reportComment.create).not.toHaveBeenCalled();
+    });
+
+    it("ensurePrincipal generates nothing while switched off", async () => {
+      await expect(generator.ensurePrincipal("student-1", "term-1")).resolves.toBeNull();
+      expect(suggestions.completedAverage).not.toHaveBeenCalled();
+      expect(suggestions.generateComment).not.toHaveBeenCalled();
+    });
+
+    it("the sweep does nothing while switched off", async () => {
+      await expect(generator.sweep()).resolves.toEqual({ classTeacher: 0, principal: 0 });
+      expect(prisma.term.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("treats a missing school profile as off", async () => {
+      prisma.schoolProfile.findFirst.mockResolvedValue(null);
+
+      await expect(generator.isEnabled()).resolves.toBe(false);
+    });
   });
 
   describe("ensureClassTeacher", () => {

@@ -109,6 +109,10 @@ export function ClassTeacherSkillsPanel({
   const [commentProgress, setCommentProgress] = useState<ProgressSummary | null>(null);
   const [ratingProgress, setRatingProgress] = useState<ProgressSummary | null>(null);
   const [suggestions, setSuggestions] = useState<Record<string, SuggestionState>>({});
+  // Super-Admin's switch (SchoolProfile.autoReportCommentsEnabled). Off: no
+  // automatic generate-and-save at all, and the comment box is free-form;
+  // "Suggest comments" still works.
+  const [autoCommentsEnabled, setAutoCommentsEnabled] = useState(false);
 
   const {
     students,
@@ -148,8 +152,10 @@ export function ClassTeacherSkillsPanel({
         `/skill-ratings/progress?classArmId=${classArmId}&termId=${termId}&academicSessionId=${selectedTerm.academicSessionId}`,
         { auth: true },
       ),
+      apiFetch<{ autoReportCommentsEnabled?: boolean }>("/school-profile", { auth: true }).catch(() => null),
     ])
-      .then(([windows, items, nextRatings, nextComments, commentSummary, ratingSummary]) => {
+      .then(([windows, items, nextRatings, nextComments, commentSummary, ratingSummary, profile]) => {
+        setAutoCommentsEnabled(profile?.autoReportCommentsEnabled ?? false);
         setWindowStatus(windows[0]?.status ?? null);
         setSkillItems(items);
         setRatings(nextRatings);
@@ -343,7 +349,7 @@ export function ClassTeacherSkillsPanel({
   // both when the teacher rates the last skill and when the page loads with
   // students rated in an earlier session.
   useEffect(() => {
-    if (!canGenerate) return;
+    if (!canGenerate || !autoCommentsEnabled) return;
     let queued = false;
     for (const student of students) {
       if (autoAttempted.current.has(student.id)) continue;
@@ -355,7 +361,7 @@ export function ClassTeacherSkillsPanel({
     }
     if (queued) pumpAutoQueue();
     // isFullyRated/pumpAutoQueue are plain functions over the state listed here.
-  }, [students, ratingDrafts, commentDrafts, skillItems, canGenerate]);
+  }, [students, ratingDrafts, commentDrafts, skillItems, canGenerate, autoCommentsEnabled]);
 
   // `commentOverride` is the freshly generated comment when auto-saving,
   // since the commentDrafts state update hasn't rendered yet.
@@ -587,9 +593,9 @@ export function ClassTeacherSkillsPanel({
                   // rated, then generated from those ratings and auto-saved.
                   // With no skill items configured, the comment stays
                   // free-form.
-                  disabled={readOnly || (canGenerate && skillItems.length > 0 && !isFullyRated(student.id))}
+                  disabled={readOnly || (autoCommentsEnabled && canGenerate && skillItems.length > 0 && !isFullyRated(student.id))}
                   placeholder={
-                    canGenerate && skillItems.length > 0 && !isFullyRated(student.id)
+                    autoCommentsEnabled && canGenerate && skillItems.length > 0 && !isFullyRated(student.id)
                       ? "Rate all skills above to generate this comment"
                       : undefined
                   }

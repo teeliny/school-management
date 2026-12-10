@@ -6,6 +6,7 @@ import { PageLoadingSkeleton } from "../../components/templates/page-loading-ske
 import { Letterhead } from "../../components/molecules/letterhead";
 import { Card } from "../../components/molecules/card";
 import { SchoolProfileManager } from "../../components/organisms/school-profile-manager";
+import { AutoReportCommentsToggle } from "../../components/organisms/auto-report-comments-toggle";
 
 export default function SchoolProfilePage() {
   const { user, loading, logout } = useCurrentUser();
@@ -40,6 +41,9 @@ export default function SchoolProfilePage() {
       </p>
       <Card>
         <SchoolProfileManager />
+      </Card>
+      <Card className="mt-4">
+        <AutoReportCommentsToggle />
       </Card>
     </AppShell>
   );

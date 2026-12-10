@@ -160,6 +160,13 @@ model SchoolProfile {
   // (packages/types' computeSchoolDaysOpened) used by attendance analytics
   // and, later, the FULL_TERM report card's attendance line.
   attendanceGranularity        AttendanceGranularity @default(DAILY)
+  // Super-Admin switch for ReportCommentAutoGenerator (server-side
+  // CLASS_TEACHER/PRINCIPAL comment generation: the API sweep, the
+  // on-rating-save trigger, POST /report-comments/auto) and the class-teacher
+  // page's auto-save. Off by default so it only runs during the reporting
+  // period the Super-Admin chooses, not all term. Manual "Suggest comments"
+  // is unaffected.
+  autoReportCommentsEnabled    Boolean               @default(false)
 
   @@map("school_profiles")
 }

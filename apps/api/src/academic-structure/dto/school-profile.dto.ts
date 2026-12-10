@@ -1,5 +1,5 @@
 import { AttendanceGranularity } from "@prisma/client";
-import { IsEmail, IsEnum, IsInt, IsOptional, IsString, Min } from "class-validator";
+import { IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min } from "class-validator";
 
 export class UpdateSchoolProfileDto {
   @IsOptional() @IsString() name?: string;
@@ -11,4 +11,5 @@ export class UpdateSchoolProfileDto {
   @IsOptional() @IsString() timezone?: string;
   @IsOptional() @IsInt() @Min(0) attendanceBackdateWindowDays?: number;
   @IsOptional() @IsEnum(AttendanceGranularity) attendanceGranularity?: AttendanceGranularity;
+  @IsOptional() @IsBoolean() autoReportCommentsEnabled?: boolean;
 }
