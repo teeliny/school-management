@@ -59,6 +59,8 @@ interface BroadsheetResponse {
   subjectColumns: { id: string; name: string }[];
   rows: BroadsheetRow[];
   total: number;
+  provisional: boolean;
+  openComponents: string[];
 }
 type BroadsheetMeta = Omit<BroadsheetResponse, "rows" | "total">;
 
@@ -299,6 +301,12 @@ export default function BroadsheetPage() {
       <Card>
         <CardHeader title={heading} sub={meta ? `${meta.periodLabel} — ${total} student(s)` : undefined} />
         {error && <p className="text-sm text-danger">{error}</p>}
+        {!error && meta?.provisional && (
+          <p className="mb-3 rounded-md bg-warning-bg px-3 py-2 text-[12.5px] text-warning">
+            Provisional: live totals of the scores entered so far. {meta.openComponents.join(", ")} still open; final
+            results are computed once every assessment closes.
+          </p>
+        )}
         {!error && pageLoading && rows.length === 0 && <p className="text-sm text-muted">Loading…</p>}
         {!error && !pageLoading && !meta && <p className="text-sm text-muted">Select a period and class level above.</p>}
         {!error && !pageLoading && meta && rows.length === 0 && (

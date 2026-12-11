@@ -52,6 +52,8 @@ interface BroadsheetRow {
 interface BroadsheetResponse {
   subjectColumns: { id: string; name: string }[];
   rows: BroadsheetRow[];
+  provisional: boolean;
+  openComponents: string[];
 }
 
 // PRINCIPAL/HEADTEACHER authorization is school-wide (see
@@ -328,6 +330,12 @@ export function PrincipalCommentPanel({
           {!scoresLoading && scoresError && <p className="text-[12.5px] text-danger">{scoresError}</p>}
           {!scoresLoading && !scoresError && broadsheet && !scoreRow && (
             <p className="text-[12.5px] text-muted">No scores recorded for this student this term yet.</p>
+          )}
+          {!scoresLoading && !scoresError && broadsheet?.provisional && (
+            <p className="mb-2 rounded-md bg-warning-bg px-3 py-2 text-[12.5px] text-warning">
+              Provisional: live totals of the scores entered so far. {broadsheet.openComponents.join(", ")} still open, so
+              final results (and the auto-generated comment) come once every assessment closes.
+            </p>
           )}
           {!scoresLoading && !scoresError && scoreRow && (
             <div className="overflow-x-auto">

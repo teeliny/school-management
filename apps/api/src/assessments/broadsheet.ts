@@ -1,5 +1,5 @@
 import { BadRequestException, Controller, ForbiddenException, Get, Injectable, Query, UseGuards } from "@nestjs/common";
-import { StudentStatus, type ClassLevelCategory } from "@prisma/client";
+import { AssessmentComponentStatus, EnrollmentStatus, StudentStatus, type ClassLevelCategory } from "@prisma/client";
 import { studentInTermWhere } from "../common/student-status-scope";
 import { findGradeScaleMatch, formatPersonName, type GradeScaleRow } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
@@ -106,6 +106,12 @@ export interface BroadsheetResponse {
   classArmId: string | null;
   subjectColumns: { id: string; name: string }[];
   rows: BroadsheetRow[];
+  // True when at least one term in scope still has an assessment component
+  // that isn't CLOSED/PUBLISHED: that term's figures are live sums of the
+  // entered scores, not the worker's final SubjectTermResult rows (which are
+  // only computed once every component closes). `openComponents` names them.
+  provisional: boolean;
+  openComponents: string[];
   // Count of every student in scope, before `skip`/`take` slice the page —
   // same "row count independent of the page returned" contract as
   // StudentService.findAllForUser's `{ data, total }`.
@@ -232,6 +238,8 @@ export class BroadsheetService {
       subjectColumns: [],
       rows: [],
       total: 0,
+      provisional: false,
+      openComponents: [],
     };
     if (classArmIds.length === 0) return emptyResponse;
 
@@ -264,16 +272,47 @@ export class BroadsheetService {
       orderBy: { admissionNumber: "asc" },
     });
 
+    // A term is final once every assessment component for this class group
+    // is CLOSED/PUBLISHED — the point the worker aggregates real totals.
+    // Until then its SubjectTermResult rows can be 0 placeholders (written
+    // at enrolment), so that term's cells are live sums of ScoreEntry
+    // instead. A term with no components at all is left on the stored path
+    // (nothing to sum either way).
+    const components = await this.prisma.assessmentComponent.findMany({
+      where: { termId: { in: termIds }, classLevelCategory: classLevel.category },
+      select: { id: true, termId: true, name: true, status: true },
+    });
+    const isOpen = (c: { status: AssessmentComponentStatus }) =>
+      c.status !== AssessmentComponentStatus.CLOSED && c.status !== AssessmentComponentStatus.PUBLISHED;
+    const provisionalTermIds = termIds.filter((id) => components.some((c) => c.termId === id && isOpen(c)));
+    const finalTermIds = termIds.filter((id) => !provisionalTermIds.includes(id));
+    const openComponents = [...new Set(components.filter(isOpen).map((c) => c.name))];
+
     // In SESSION mode this can hold several rows per (student, subject) —
     // one per term that has a result — which the cell computation below
     // averages down to one figure per the missing-term-excluded rule.
-    const results = await this.prisma.subjectTermResult.findMany({
-      where: {
-        termId: { in: termIds },
-        classArmId: { in: classArmIds },
-        subjectId: { in: subjectColumns.map((s) => s.id) },
-      },
-    });
+    const results: { studentId: string; subjectId: string; totalScore: number }[] = [];
+    if (finalTermIds.length > 0) {
+      const stored = await this.prisma.subjectTermResult.findMany({
+        where: {
+          termId: { in: finalTermIds },
+          classArmId: { in: classArmIds },
+          subjectId: { in: subjectColumns.map((s) => s.id) },
+        },
+      });
+      for (const r of stored) results.push({ studentId: r.studentId, subjectId: r.subjectId, totalScore: Number(r.totalScore) });
+    }
+    for (const termId of provisionalTermIds) {
+      results.push(
+        ...(await this.liveTermTotals({
+          termId,
+          componentIds: components.filter((c) => c.termId === termId).map((c) => c.id),
+          classArmIds,
+          studentIds: students.map((s) => s.id),
+          classSubjects: classSubjects.map((cs) => ({ id: cs.id, subjectId: cs.subject.id })),
+        })),
+      );
+    }
 
     const gradeScaleRows = await this.prisma.gradeScale.findMany();
     const gradeScales: GradeScaleRow[] = gradeScaleRows.map((s) => ({
@@ -289,7 +328,7 @@ export class BroadsheetService {
     for (const result of results) {
       const bySubject = scoresByStudentSubject.get(result.studentId) ?? new Map<string, number[]>();
       const scores = bySubject.get(result.subjectId) ?? [];
-      scores.push(Number(result.totalScore));
+      scores.push(result.totalScore);
       bySubject.set(result.subjectId, scores);
       scoresByStudentSubject.set(result.studentId, bySubject);
     }
@@ -361,7 +400,96 @@ export class BroadsheetService {
     const pageRows =
       params.take === undefined ? orderedRows : orderedRows.slice(params.skip ?? 0, (params.skip ?? 0) + params.take);
 
-    return { ...emptyResponse, subjectColumns, rows: pageRows, total };
+    return {
+      ...emptyResponse,
+      subjectColumns,
+      rows: pageRows,
+      total,
+      provisional: provisionalTermIds.length > 0,
+      openComponents,
+    };
+  }
+
+  /**
+   * Provisional per-(student, subject) totals for a term whose components
+   * aren't all closed yet: the same sums the worker's
+   * aggregateForClassCategoryTerm will store (plain subject = sum of its
+   * ScoreEntry rows across the term's components; group subject = its
+   * children's sums, weighted by SubjectGroupWeight, skipping children
+   * disabled for the term), with one deliberate difference — a subject (or
+   * group child) with no score entered yet is left out rather than counted
+   * as 0, so a half-entered term doesn't read as failing.
+   */
+  private async liveTermTotals(params: {
+    termId: string;
+    componentIds: string[];
+    classArmIds: string[];
+    studentIds: string[];
+    classSubjects: { id: string; subjectId: string }[];
+  }): Promise<{ studentId: string; subjectId: string; totalScore: number }[]> {
+    const { termId, componentIds, classArmIds, studentIds, classSubjects } = params;
+    if (studentIds.length === 0) return [];
+    const [enrollments, entries] = await Promise.all([
+      this.prisma.studentSubjectEnrollment.findMany({
+        where: {
+          termId,
+          classArmId: { in: classArmIds },
+          studentId: { in: studentIds },
+          status: EnrollmentStatus.ACTIVE,
+          subjectId: { in: classSubjects.map((cs) => cs.subjectId) },
+        },
+        select: { studentId: true, subjectId: true, subject: { select: { isGroup: true } } },
+      }),
+      this.prisma.scoreEntry.findMany({
+        where: { assessmentComponentId: { in: componentIds }, studentId: { in: studentIds } },
+        select: { studentId: true, subjectId: true, score: true },
+      }),
+    ]);
+
+    const sums = new Map<string, number>();
+    for (const e of entries) {
+      const key = `${e.studentId}:${e.subjectId}`;
+      sums.set(key, (sums.get(key) ?? 0) + Number(e.score));
+    }
+
+    const groupIds = [...new Set(enrollments.filter((e) => e.subject.isGroup).map((e) => e.subjectId))];
+    const [weights, disabled] =
+      groupIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+            this.prisma.subjectGroupWeight.findMany({ where: { groupSubjectId: { in: groupIds } } }),
+            this.prisma.classSubjectTermStatus.findMany({
+              where: {
+                termId,
+                isActive: false,
+                classSubjectId: { in: classSubjects.filter((cs) => groupIds.includes(cs.subjectId)).map((cs) => cs.id) },
+              },
+              select: { subjectId: true },
+            }),
+          ]);
+    const disabledIds = new Set(disabled.map((d) => d.subjectId));
+
+    const totals: { studentId: string; subjectId: string; totalScore: number }[] = [];
+    for (const enrollment of enrollments) {
+      if (!enrollment.subject.isGroup) {
+        const sum = sums.get(`${enrollment.studentId}:${enrollment.subjectId}`);
+        if (sum !== undefined) totals.push({ studentId: enrollment.studentId, subjectId: enrollment.subjectId, totalScore: sum });
+        continue;
+      }
+      let weightedSum = 0;
+      let weightTotal = 0;
+      for (const weight of weights.filter((w) => w.groupSubjectId === enrollment.subjectId)) {
+        if (disabledIds.has(weight.childSubjectId)) continue;
+        const childSum = sums.get(`${enrollment.studentId}:${weight.childSubjectId}`);
+        if (childSum === undefined) continue;
+        weightedSum += childSum * Number(weight.weight);
+        weightTotal += Number(weight.weight);
+      }
+      if (weightTotal > 0) {
+        totals.push({ studentId: enrollment.studentId, subjectId: enrollment.subjectId, totalScore: weightedSum / weightTotal });
+      }
+    }
+    return totals;
   }
 }
 

@@ -11,6 +11,12 @@ function buildPrismaMock() {
     studentProfile: { findMany: jest.fn() },
     subjectTermResult: { findMany: jest.fn() },
     gradeScale: { findMany: jest.fn() },
+    // Default: no components -> the stored SubjectTermResult path.
+    assessmentComponent: { findMany: jest.fn().mockResolvedValue([]) },
+    studentSubjectEnrollment: { findMany: jest.fn().mockResolvedValue([]) },
+    scoreEntry: { findMany: jest.fn().mockResolvedValue([]) },
+    subjectGroupWeight: { findMany: jest.fn().mockResolvedValue([]) },
+    classSubjectTermStatus: { findMany: jest.fn().mockResolvedValue([]) },
   };
 }
 
@@ -248,6 +254,79 @@ describe("BroadsheetService.build", () => {
     const page = await service.build({ termId: "term-1", classLevelId: "level-jss1", skip: 2, take: 1 });
     expect(page.rows).toHaveLength(1);
     expect(page.rows[0]!.subjects.find((s) => s.subjectId === "subj-math")).toMatchObject({ position: 3 });
+  });
+
+  describe("provisional (live) totals before every assessment component closes", () => {
+    beforeEach(() => {
+      prisma.classArm.findUniqueOrThrow.mockResolvedValue({ id: "arm-diamond", name: "Diamond", classLevel: CLASS_LEVEL });
+      prisma.studentProfile.findMany.mockResolvedValue([student("s1", "A001", "arm-diamond"), student("s2", "A002", "arm-diamond")]);
+      // Stored rows are the 0 placeholders written at enrolment.
+      prisma.subjectTermResult.findMany.mockResolvedValue([
+        { studentId: "s1", subjectId: "subj-math", totalScore: 0 },
+        { studentId: "s2", subjectId: "subj-math", totalScore: 0 },
+      ]);
+    });
+
+    it("sums entered scores live while a component is still open, skipping subjects with nothing entered", async () => {
+      prisma.assessmentComponent.findMany.mockResolvedValue([
+        { id: "c-test", termId: "term-1", name: "1ST TEST", status: "CLOSED" },
+        { id: "c-exam", termId: "term-1", name: "EXAMINATION", status: "OPEN" },
+      ]);
+      prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+        { studentId: "s1", subjectId: "subj-math", subject: { isGroup: false } },
+        { studentId: "s1", subjectId: "subj-eng", subject: { isGroup: false } },
+        { studentId: "s2", subjectId: "subj-math", subject: { isGroup: false } },
+      ]);
+      prisma.scoreEntry.findMany.mockResolvedValue([
+        { studentId: "s1", subjectId: "subj-math", score: 15 },
+        { studentId: "s1", subjectId: "subj-math", score: 50 },
+        { studentId: "s2", subjectId: "subj-math", score: 30 },
+      ]);
+
+      const result = await service.build({ termId: "term-1", classArmId: "arm-diamond" });
+
+      expect(result).toMatchObject({ provisional: true, openComponents: ["EXAMINATION"] });
+      expect(prisma.subjectTermResult.findMany).not.toHaveBeenCalled();
+      const s1 = result.rows.find((r) => r.studentId === "s1")!;
+      expect(s1.subjects.find((c) => c.subjectId === "subj-math")).toMatchObject({ totalScore: 65, grade: "B2", position: 1 });
+      expect(s1.subjects.find((c) => c.subjectId === "subj-eng")?.totalScore).toBeNull();
+      expect(s1.overallAverage).toBe(65);
+      expect(result.rows.find((r) => r.studentId === "s2")?.overallPosition).toBe(2);
+    });
+
+    it("weights a group subject's live child sums, ignoring children disabled for the term", async () => {
+      prisma.classSubject.findMany.mockResolvedValue([{ id: "cs-sci", subject: { id: "grp-sci", name: "Science" } }]);
+      prisma.assessmentComponent.findMany.mockResolvedValue([{ id: "c-exam", termId: "term-1", name: "EXAMINATION", status: "OPEN" }]);
+      prisma.studentSubjectEnrollment.findMany.mockResolvedValue([{ studentId: "s1", subjectId: "grp-sci", subject: { isGroup: true } }]);
+      prisma.scoreEntry.findMany.mockResolvedValue([
+        { studentId: "s1", subjectId: "bio", score: 80 },
+        { studentId: "s1", subjectId: "chem", score: 50 },
+        { studentId: "s1", subjectId: "phy", score: 10 },
+      ]);
+      prisma.subjectGroupWeight.findMany.mockResolvedValue([
+        { groupSubjectId: "grp-sci", childSubjectId: "bio", weight: 60 },
+        { groupSubjectId: "grp-sci", childSubjectId: "chem", weight: 40 },
+        { groupSubjectId: "grp-sci", childSubjectId: "phy", weight: 20 },
+      ]);
+      prisma.classSubjectTermStatus.findMany.mockResolvedValue([{ subjectId: "phy" }]);
+
+      const result = await service.build({ termId: "term-1", classArmId: "arm-diamond" });
+
+      expect(result.rows.find((r) => r.studentId === "s1")?.subjects[0]?.totalScore).toBe(68);
+    });
+
+    it("uses the stored results once every component is CLOSED/PUBLISHED", async () => {
+      prisma.assessmentComponent.findMany.mockResolvedValue([
+        { id: "c-test", termId: "term-1", name: "1ST TEST", status: "CLOSED" },
+        { id: "c-exam", termId: "term-1", name: "EXAMINATION", status: "PUBLISHED" },
+      ]);
+
+      const result = await service.build({ termId: "term-1", classArmId: "arm-diamond" });
+
+      expect(result).toMatchObject({ provisional: false, openComponents: [] });
+      expect(prisma.scoreEntry.findMany).not.toHaveBeenCalled();
+      expect(result.rows[0]?.subjects[0]?.totalScore).toBe(0);
+    });
   });
 
   it("returns an empty grid when the class level has no arms for this session", async () => {
