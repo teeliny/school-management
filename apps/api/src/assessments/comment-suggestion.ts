@@ -9,6 +9,8 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  AssessmentComponentStatus,
+  type ClassLevelCategory,
   EnrollmentStatus,
   ReportCommentType,
   ReportWindowStatus,
@@ -241,14 +243,40 @@ export class CommentSuggestionService {
   }
 
   /**
-   * The student's term average, but only once their result is complete:
-   * every ACTIVE subject enrolment has a SubjectTermResult (the same rule as
-   * TermReportCardService's publish gate). The average is the broadsheet's
-   * `overallAverage`, i.e. exactly the figure the principal panel shows.
+   * Names of this class group's assessment components for the term that are
+   * not yet CLOSED/PUBLISHED. The worker only computes real SubjectTermResult
+   * totals once every component is closed (AssessmentSweepProcessor →
+   * aggregateForClassCategoryTerm); before that, rows can already exist as
+   * placeholders (e.g. a 0 written by the per-enrolment recompute), so the
+   * mere existence of a result row doesn't mean the result is final.
+   */
+  async unfinishedComponents(termId: string, classLevelCategory: ClassLevelCategory): Promise<string[]> {
+    const components = await this.prisma.assessmentComponent.findMany({
+      where: { termId, classLevelCategory },
+      select: { name: true, status: true },
+    });
+    if (components.length === 0) return ["(no assessment components set up)"];
+    return components
+      .filter((c) => c.status !== AssessmentComponentStatus.CLOSED && c.status !== AssessmentComponentStatus.PUBLISHED)
+      .map((c) => c.name);
+  }
+
+  /**
+   * The student's term average, but only once their result is final: every
+   * assessment component for the class group is CLOSED/PUBLISHED (see
+   * unfinishedComponents) and every ACTIVE subject enrolment has a
+   * SubjectTermResult (the same rule as TermReportCardService's publish
+   * gate). The average is the broadsheet's `overallAverage`, i.e. exactly the
+   * figure the principal panel shows.
    */
   async completedAverage(studentId: string, termId: string, classArmId: string | null): Promise<number> {
     if (!classArmId) {
       throw new BadRequestException("Student has no current class");
+    }
+    const arm = await this.prisma.classArm.findUniqueOrThrow({ where: { id: classArmId }, include: { classLevel: true } });
+    const unfinished = await this.unfinishedComponents(termId, arm.classLevel.category);
+    if (unfinished.length > 0) {
+      throw new ConflictException(`Results not final yet: still open — ${unfinished.join(", ")}`);
     }
     const [enrollments, results] = await Promise.all([
       this.prisma.studentSubjectEnrollment.findMany({

@@ -31,6 +31,7 @@ function buildPrismaMock() {
     reportWindow: { findMany: jest.fn().mockResolvedValue([]) },
     studentSubjectEnrollment: { findMany: jest.fn().mockResolvedValue([]) },
     subjectTermResult: { findMany: jest.fn().mockResolvedValue([]) },
+    classArm: { findMany: jest.fn().mockResolvedValue([{ id: "arm-1", classLevel: { category: "JSS" } }]) },
   };
 }
 
@@ -39,6 +40,7 @@ function buildSuggestionsMock() {
     savedSkillSummary: jest.fn().mockResolvedValue(SKILLS),
     generateComment: jest.fn().mockResolvedValue("Ada is punctual and works neatly every day."),
     completedAverage: jest.fn().mockResolvedValue(82),
+    unfinishedComponents: jest.fn().mockResolvedValue([]),
   };
 }
 
@@ -237,6 +239,20 @@ describe("ReportCommentAutoGenerator", () => {
       expect(suggestions.generateComment).toHaveBeenCalledTimes(1);
       expect(suggestions.generateComment).toHaveBeenCalledWith("student-1", "term-1", { commentType: "PRINCIPAL", band: performanceBand(71) });
       expect(result.principal).toBe(1);
+    });
+
+    it("writes no principal comments while the class group still has an open assessment component", async () => {
+      prisma.studentProfile.findMany.mockResolvedValue([{ id: "student-1", currentClassId: "arm-1" }]);
+      prisma.studentSubjectEnrollment.findMany.mockResolvedValue([{ studentId: "student-1", subjectId: "maths" }]);
+      prisma.subjectTermResult.findMany.mockResolvedValue([{ studentId: "student-1", subjectId: "maths" }]);
+      suggestions.unfinishedComponents.mockResolvedValue(["EXAMINATION"]);
+
+      const result = await generator.sweep();
+
+      expect(suggestions.unfinishedComponents).toHaveBeenCalledWith("term-1", "JSS");
+      expect(broadsheet.build).not.toHaveBeenCalled();
+      expect(suggestions.generateComment).not.toHaveBeenCalled();
+      expect(result.principal).toBe(0);
     });
 
     it("skips class-teacher generation when no report window is OPEN", async () => {

@@ -226,7 +226,20 @@ export class ReportCommentAutoGenerator implements OnApplicationBootstrap, OnMod
     }
 
     let written = 0;
+    const arms = await this.prisma.classArm.findMany({
+      where: { id: { in: [...byArm.keys()] } },
+      select: { id: true, classLevel: { select: { category: true } } },
+    });
+    const finalByCategory = new Map<ClassLevelCategory, boolean>();
     for (const [classArmId, studentIds] of byArm) {
+      // Result rows exist as 0 placeholders until the worker's real
+      // aggregation, which only runs once every component is closed.
+      const category = arms.find((a) => a.id === classArmId)?.classLevel.category;
+      if (!category) continue;
+      if (!finalByCategory.has(category)) {
+        finalByCategory.set(category, (await this.suggestions.unfinishedComponents(termId, category)).length === 0);
+      }
+      if (!finalByCategory.get(category)) continue;
       const [enrollments, results] = await Promise.all([
         this.prisma.studentSubjectEnrollment.findMany({
           where: { studentId: { in: studentIds }, classArmId, termId, status: EnrollmentStatus.ACTIVE },

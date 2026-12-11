@@ -22,6 +22,12 @@ function setup(opts: { gender?: "MALE" | "FEMALE" | null; llmEnabled?: boolean; 
     subjectTermResult: { findMany: jest.fn().mockResolvedValue([{ subjectId: "math" }, { subjectId: "eng" }]) },
     classArm: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "arm-1", classLevel: { category: "SSS" } }) },
     reportWindow: { findFirst: jest.fn().mockResolvedValue({ status: "OPEN" }) },
+    assessmentComponent: {
+      findMany: jest.fn().mockResolvedValue([
+        { name: "1ST TEST", status: "CLOSED" },
+        { name: "EXAMINATION", status: "PUBLISHED" },
+      ]),
+    },
   };
   const reportComments = { authorize: jest.fn().mockResolvedValue("staff-1") };
   const broadsheet = {
@@ -88,6 +94,16 @@ describe("CommentSuggestionService.suggest", () => {
       expect(llm.generate).not.toHaveBeenCalled();
     },
   );
+
+  it("PRINCIPAL: 409 while any assessment component is still open, since results are only 0 placeholders until then", async () => {
+    const { service, prisma, broadsheet } = setup();
+    prisma.assessmentComponent.findMany.mockResolvedValue([
+      { name: "1ST TEST", status: "CLOSED" },
+      { name: "EXAMINATION", status: "OPEN" },
+    ]);
+    await expect(service.suggest(dto(), USER, false)).rejects.toThrow("Results not final yet: still open — EXAMINATION");
+    expect(broadsheet.build).not.toHaveBeenCalled();
+  });
 
   it("PRINCIPAL: refuses with 409 while any enrolled subject lacks a result", async () => {
     const { service, prisma } = setup();
