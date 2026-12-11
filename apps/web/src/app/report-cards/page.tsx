@@ -13,6 +13,7 @@ import { Button } from "../../components/atoms/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/molecules/select";
 import { StudentCombobox } from "../../components/molecules/student-combobox";
 import { ReportCardList } from "../../components/organisms/report-card-list";
+import { BulkReportDownload } from "../../components/organisms/bulk-report-download";
 import {
   ReportCardFilters,
   REPORT_CARD_FILTER_ALL as ALL,
@@ -97,6 +98,9 @@ function ReportCardsPageInner() {
       user.assignmentTypes.includes("VICE_PRINCIPAL")
     : false;
   const isSuperAdmin = user ? user.roles.includes("SUPER_ADMIN") : false;
+  // Bulk download is Super-Admin/Admin only (hardcoded role check in
+  // term-report-card.ts's bulkDownload, not CASL).
+  const canBulkDownload = user ? user.roles.includes("SUPER_ADMIN") || user.roles.includes("ADMIN") : false;
   // The "browse everything, pick any class" card below is reserved for this
   // admin tier — a regular teacher gets StaffReportCardSection instead
   // (homeroom-only, no school-wide picker), and a parent gets
@@ -339,6 +343,12 @@ function ReportCardsPageInner() {
       {isAdminTier && (
         <Card>
           <CardHeader title="Report cards" />
+          {canBulkDownload && (
+            <BulkReportDownload
+              termId={termFilter === ALL ? "" : termFilter}
+              termLabel={terms.find((t) => t.id === termFilter)?.name ?? "this term"}
+            />
+          )}
           <ReportCardFilters
             classArms={classArms}
             classArmFilter={classArmFilter}

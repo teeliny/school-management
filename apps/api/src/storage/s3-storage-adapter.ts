@@ -29,10 +29,19 @@ export class S3StorageAdapter implements StorageAdapter {
     );
   }
 
-  getSignedUrl(key: string, expiresInSeconds: number): Promise<string> {
-    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
-      expiresIn: expiresInSeconds,
-    });
+  getSignedUrl(key: string, expiresInSeconds: number, downloadName?: string): Promise<string> {
+    const disposition = downloadName ? `attachment; filename="${downloadName.replace(/["\\]/g, "")}"` : undefined;
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: disposition }),
+      { expiresIn: expiresInSeconds },
+    );
+  }
+
+  async get(key: string): Promise<Buffer> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!res.Body) throw new Error(`Storage object ${key} has no body`);
+    return Buffer.from(await res.Body.transformToByteArray());
   }
 
   async delete(key: string): Promise<void> {

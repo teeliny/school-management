@@ -1,4 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
+import { unzipSync } from "fflate";
 import { TermReportCardStatus, TermReportCardType } from "@prisma/client";
 import { TermReportCardService } from "./term-report-card";
 import type { RequestUser } from "../auth/jwt.strategy";
@@ -15,6 +16,7 @@ function buildPrismaMock() {
     parentProfile: { findUnique: jest.fn() },
     studentProfile: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
     term: { findUniqueOrThrow: jest.fn() },
+    classLevel: { findUniqueOrThrow: jest.fn() },
     studentSubjectEnrollment: { findMany: jest.fn() },
     subjectTermResult: { findMany: jest.fn() },
     skillAssessmentItem: { findMany: jest.fn() },
@@ -37,7 +39,11 @@ function buildNotificationsMock() {
 }
 
 function buildStorageMock() {
-  return { getSignedUrl: jest.fn(async (key: string) => `https://signed.example/${key}?fresh`) };
+  return {
+    getSignedUrl: jest.fn(async (key: string) => `https://signed.example/${key}?fresh`),
+    get: jest.fn(async (key: string) => Buffer.from(`%PDF ${key}`)),
+    put: jest.fn(),
+  };
 }
 
 describe("TermReportCardService.generateFullTerm (PRD FR4.7 — Admin-initiated)", () => {
@@ -671,5 +677,86 @@ describe("TermReportCardService — PDF links signed on demand", () => {
     ]);
     await expect(service.pdfUrlForUser(admin, "rc-2")).rejects.toBeInstanceOf(NotFoundException);
     expect(storage.getSignedUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe("TermReportCardService.bulkDownload (Super-Admin/Admin, one class level)", () => {
+  function build() {
+    const prisma = buildPrismaMock();
+    const storage = buildStorageMock();
+    const service = new TermReportCardService(
+      prisma as never,
+      buildStaffAssignmentsMock() as never,
+      buildQueueMock() as never,
+      buildNotificationsMock() as never,
+      storage as never,
+    );
+    prisma.term.findUniqueOrThrow.mockResolvedValue({ id: "t1", name: "1st Term", academicSession: { name: "2026/2027" } });
+    prisma.classLevel.findUniqueOrThrow.mockResolvedValue({ id: "lvl-1", name: "JSS 1" });
+    return { prisma, storage, service };
+  }
+  const dto = { termId: "t1", classLevelId: "lvl-1", reportType: TermReportCardType.FULL_TERM };
+  const card = (id: string, studentId: string, first: string, last: string, adm: string, arm: string, needsRegeneration = false) => ({
+    id,
+    studentId,
+    termId: "t1",
+    reportType: TermReportCardType.FULL_TERM,
+    pdfUrl: "x",
+    needsRegeneration,
+    student: { admissionNumber: adm, user: { firstName: first, lastName: last }, currentClass: { name: arm } },
+  });
+
+  it("zips the stored PDFs unchanged, each named with student, class, term/session and admission number", async () => {
+    const { prisma, storage, service } = build();
+    prisma.termReportCard.findMany.mockResolvedValue([
+      card("rc-1", "s1", "Ada", "Okoye", "2025/03/0056", "DIAMOND"),
+      card("rc-2", "s2", "Tunde", "Bello", "2025/03/0057", "RUBY", true),
+    ]);
+
+    const result = await service.bulkDownload(dto);
+
+    expect(prisma.termReportCard.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { termId: "t1", reportType: "FULL_TERM", pdfUrl: { not: null }, student: { currentClass: { classLevelId: "lvl-1" } } },
+      }),
+    );
+    const [key, body, type] = storage.put.mock.calls[0]!;
+    expect(key).toBe("report-card-bundles/t1/lvl-1/full-term.zip");
+    expect(type).toBe("application/zip");
+    const files = unzipSync(new Uint8Array(body as Buffer));
+    const names = Object.keys(files).sort();
+    expect(names).toHaveLength(2);
+    expect(names.every((n) => /^[^/]+ - JSS 1 (DIAMOND|RUBY) - 1st Term 2026-2027 \(2025-03-005[67]\)\.pdf$/.test(n))).toBe(true);
+    expect(names).toContain("OKOYE ADA - JSS 1 DIAMOND - 1st Term 2026-2027 (2025-03-0056).pdf");
+    const ada = files["OKOYE ADA - JSS 1 DIAMOND - 1st Term 2026-2027 (2025-03-0056).pdf"]!;
+    expect(Buffer.from(ada).toString()).toBe("%PDF report-cards/s1/t1/full-term.pdf");
+    expect(storage.getSignedUrl).toHaveBeenCalledWith(
+      "report-card-bundles/t1/lvl-1/full-term.zip",
+      300,
+      "JSS 1 - 1st Term 2026-2027 - Full-term reports.zip",
+    );
+    expect(result).toMatchObject({ count: 2, needsRegeneration: 1, failed: 0 });
+  });
+
+  it("leaves out a PDF that can't be read from storage and reports it", async () => {
+    const { prisma, storage, service } = build();
+    prisma.termReportCard.findMany.mockResolvedValue([
+      card("rc-1", "s1", "Ada", "Okoye", "A1", "DIAMOND"),
+      card("rc-2", "s2", "Tunde", "Bello", "A2", "DIAMOND"),
+    ]);
+    storage.get.mockImplementation(async (key: string) => {
+      if (key.includes("/s2/")) throw new Error("NoSuchKey");
+      return Buffer.from("%PDF");
+    });
+
+    await expect(service.bulkDownload(dto)).resolves.toMatchObject({ count: 1, failed: 1 });
+  });
+
+  it("404s when the class level has no generated reports of that type", async () => {
+    const { prisma, storage, service } = build();
+    prisma.termReportCard.findMany.mockResolvedValue([]);
+
+    await expect(service.bulkDownload(dto)).rejects.toThrow("No generated full-term reports for JSS 1 this term");
+    expect(storage.put).not.toHaveBeenCalled();
   });
 });

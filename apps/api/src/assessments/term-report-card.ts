@@ -17,6 +17,7 @@ import {
 } from "@nestjs/common";
 import { InjectQueue } from "@nestjs/bullmq";
 import type { Queue } from "bullmq";
+import { zipSync } from "fflate";
 import {
   EnrollmentStatus,
   NotificationType,
@@ -43,10 +44,18 @@ import { resolvePrincipalHeadteacherCategories } from "../common/class-level-cat
 import { GenerateTermReportCardDto } from "./dto/generate-term-report-card.dto";
 import { GenerateClassReportCardsDto } from "./dto/generate-class-report-cards.dto";
 import { PublishAllReportCardsDto } from "./dto/publish-all-report-cards.dto";
+import { BulkReportCardDownloadDto } from "./dto/bulk-report-card-download.dto";
 
 // Signed on demand when the viewer clicks "View PDF" (pdfUrlForUser) and
 // opened straight away, so it only has to survive that one request.
 const PDF_URL_TTL_SECONDS = 5 * 60;
+// Report PDFs fetched from storage at once while building a bulk download.
+const BULK_FETCH_CONCURRENCY = 6;
+
+/** Drops characters that aren't allowed (or are awkward) in file names, e.g. the "/" in admission numbers. */
+function safeFileName(name: string): string {
+  return name.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+}
 
 export interface ReportCardListFilters {
   /** Internal only (pdfUrlForUser) — not exposed as a list query param. */
@@ -473,6 +482,95 @@ export class TermReportCardService {
     return { url };
   }
 
+  /**
+   * Super-Admin/Admin bulk download: every already-generated PDF of one
+   * report type for one term and one class level (all its arms), unchanged
+   * (QR code and all), in one ZIP. Each file is renamed so it identifies the
+   * student on its own once unzipped: "SURNAME Firstname - JSS 1 DIAMOND -
+   * 1st Term 2026-2027 (2025-03-0056).pdf". The ZIP goes to storage under a
+   * fixed key per (term, class level, report type), so a repeat download
+   * overwrites the last one instead of piling up, and the browser fetches
+   * it from a short-lived signed link, the same way single reports work
+   * (pdfUrlForUser). That keeps the file out of the web proxy, which can't
+   * pass large responses. Nothing is regenerated: a card still flagged
+   * needsRegeneration goes in as it is, and is counted so the caller can
+   * say so.
+   */
+  async bulkDownload(
+    dto: BulkReportCardDownloadDto,
+  ): Promise<{ url: string; count: number; needsRegeneration: number; failed: number }> {
+    const [term, classLevel] = await Promise.all([
+      this.prisma.term.findUniqueOrThrow({ where: { id: dto.termId }, include: { academicSession: { select: { name: true } } } }),
+      this.prisma.classLevel.findUniqueOrThrow({ where: { id: dto.classLevelId } }),
+    ]);
+    const cards = await this.prisma.termReportCard.findMany({
+      where: {
+        termId: dto.termId,
+        reportType: dto.reportType,
+        pdfUrl: { not: null },
+        student: { currentClass: { classLevelId: dto.classLevelId } },
+      },
+      include: {
+        student: {
+          select: {
+            admissionNumber: true,
+            user: { select: { firstName: true, lastName: true } },
+            currentClass: { select: { name: true } },
+          },
+        },
+      },
+    });
+    const typeLabel = dto.reportType === "MID_TERM" ? "Mid-term" : "Full-term";
+    if (cards.length === 0) {
+      throw new NotFoundException(`No generated ${typeLabel.toLowerCase()} reports for ${classLevel.name} this term`);
+    }
+
+    // Fetched a few at a time.
+    const files: (Buffer | null)[] = new Array(cards.length).fill(null);
+    let next = 0;
+    const fetchNext = async () => {
+      while (next < cards.length) {
+        const i = next++;
+        const card = cards[i]!;
+        try {
+          files[i] = await this.storage.get(reportCardPdfKey(card.studentId, card.termId, card.reportType));
+        } catch (error) {
+          this.logger.warn(`Bulk download: could not read report card ${card.id}: ${String(error)}`);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BULK_FETCH_CONCURRENCY, cards.length) }, fetchNext));
+
+    const period = `${term.name} ${term.academicSession.name}`;
+    const entries: Record<string, [Uint8Array, { level: 0 }]> = {};
+    let count = 0;
+    let needsRegeneration = 0;
+    cards.forEach((card, i) => {
+      const file = files[i];
+      if (!file) return;
+      const { user, admissionNumber, currentClass } = card.student;
+      const name = [
+        formatPersonName(user),
+        `${classLevel.name}${currentClass ? ` ${currentClass.name}` : ""}`,
+        `${period} (${admissionNumber})`,
+      ].join(" - ");
+      // PDFs are already compressed, so they're stored, not deflated again.
+      entries[`${safeFileName(name)}.pdf`] = [new Uint8Array(file), { level: 0 }];
+      count += 1;
+      if (card.needsRegeneration) needsRegeneration += 1;
+    });
+    if (count === 0) throw new NotFoundException("None of the report PDFs could be read from storage");
+
+    const key = `report-card-bundles/${dto.termId}/${dto.classLevelId}/${dto.reportType === "MID_TERM" ? "mid-term" : "full-term"}.zip`;
+    await this.storage.put(key, Buffer.from(zipSync(entries)), "application/zip");
+    const url = await this.storage.getSignedUrl(
+      key,
+      PDF_URL_TTL_SECONDS,
+      `${safeFileName(`${classLevel.name} - ${period} - ${typeLabel} reports`)}.zip`,
+    );
+    return { url, count, needsRegeneration, failed: cards.length - count };
+  }
+
   private async findVisible(user: RequestUser, filters: ReportCardListFilters) {
     const { id, classArmId, studentId, termId, reportType, status, needsRegeneration } = filters;
     // Only the filters actually supplied — an undefined key would still be
@@ -699,6 +797,17 @@ export class TermReportCardController {
       status: parseEnumQuery(status, TermReportCardStatus, "status"),
       needsRegeneration: needsRegeneration === undefined || needsRegeneration === "" ? undefined : needsRegeneration === "true",
     });
+  }
+
+  @Post("bulk-download")
+  @CheckPolicies((ability) => ability.can("manage", "TermReportCard"))
+  bulkDownload(@Body() dto: BulkReportCardDownloadDto, @CurrentUser() user: RequestUser) {
+    // Super-Admin/Admin only: Principal/Headteacher/Vice Principal also hold
+    // "manage" on TermReportCard, so CASL alone would let them in.
+    if (!user.roles.includes("SUPER_ADMIN") && !user.roles.includes("ADMIN")) {
+      throw new ForbiddenException("Only the Super-Admin or an Admin can bulk-download report cards");
+    }
+    return this.service.bulkDownload(dto);
   }
 
   @Get(":id/pdf-url")

@@ -6,6 +6,9 @@ export const STORAGE_ADAPTER = Symbol("STORAGE_ADAPTER");
 
 export interface StorageAdapter {
   put(key: string, body: Buffer, contentType: string): Promise<void>;
-  getSignedUrl(key: string, expiresInSeconds: number): Promise<string>;
+  // downloadName, when given, makes the browser save the file under that
+  // name (Content-Disposition: attachment) instead of the key's last segment.
+  getSignedUrl(key: string, expiresInSeconds: number, downloadName?: string): Promise<string>;
+  get(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
 }
