@@ -116,6 +116,17 @@ describe("ReportCardProcessor.fetchSchoolHeaderMeta (PDF header — logo/address
     expect(result.logoBuffer).toEqual(Buffer.from([1, 2, 3]));
   });
 
+  it("reads the logo from storage by key, including one recovered from an old expired signed URL", async () => {
+    const get = jest.fn().mockResolvedValue(Buffer.from([9]));
+    processor = new ReportCardProcessor(prisma as never, {} as never, {} as never, { get } as never);
+    for (const logoUrl of ["school-logo/1-a b.png", "https://s.example.com/bucket/school-logo/1-a%20b.png?X-Amz-Signature=x"]) {
+      prisma.schoolProfile.findFirstOrThrow.mockResolvedValue({ name: "G", address: null, logoUrl });
+      expect((await callFetchSchoolHeaderMeta(processor)).logoBuffer).toEqual(Buffer.from([9]));
+      expect(get).toHaveBeenLastCalledWith("school-logo/1-a b.png");
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("degrades to no logo (not an error) when the logo fetch returns a non-OK status", async () => {
     prisma.schoolProfile.findFirstOrThrow.mockResolvedValue({
       name: "Green Valley College",

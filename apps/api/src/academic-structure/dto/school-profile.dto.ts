@@ -4,7 +4,7 @@ import { IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Min } from "cl
 export class UpdateSchoolProfileDto {
   @IsOptional() @IsString() name?: string;
   @IsOptional() @IsString() address?: string;
-  @IsOptional() @IsString() logoUrl?: string;
+  // No logoUrl: it's a storage key set only by POST /school-profile/logo.
   @IsOptional() @IsEmail() contactEmail?: string;
   @IsOptional() @IsString() contactPhone?: string;
   @IsOptional() @IsString() currency?: string;

@@ -3,30 +3,29 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Inject,
   Injectable,
   NotFoundException,
   Patch,
   Post,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
+import { storedImageKey } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../casl/policies.guard";
 import { CheckPolicies } from "../casl/check-policies.decorator";
 import { STORAGE_ADAPTER, type StorageAdapter } from "../storage/storage-adapter";
 import { Audited } from "../audit/audited.decorator";
+import { StoredImageUrlInterceptor } from "../common/stored-image-url.interceptor";
 import { UpdateSchoolProfileDto } from "./dto/school-profile.dto";
 
-// Same "store the freshly-signed URL, not the key" convention as
-// StudentService.uploadPhoto's User.avatarUrl — see that method's comment
-// for the tradeoff (the URL goes stale after this TTL and needs
-// re-uploading to refresh, since StorageAdapter only exposes signed URLs).
-const SIGNED_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
 const MAX_LOGO_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_LOGO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -53,15 +52,24 @@ export class SchoolProfileService {
 
     const key = `school-logo/${Date.now()}-${file.originalname}`;
     await this.storage.put(key, file.buffer, file.mimetype);
-    const logoUrl = await this.storage.getSignedUrl(key, SIGNED_URL_TTL_SECONDS);
+    // The key, not a URL — signed on read by StoredImageUrlInterceptor.
+    await this.prisma.schoolProfile.update({ where: { id: profile.id }, data: { logoUrl: key } });
+    return { logoUrl: key };
+  }
 
-    await this.prisma.schoolProfile.update({ where: { id: profile.id }, data: { logoUrl } });
-    return { logoUrl };
+  /** The logo's bytes for the public route below. */
+  async logoFile(): Promise<{ body: Buffer; type: string }> {
+    const key = storedImageKey((await this.get()).logoUrl);
+    if (!key?.startsWith("school-logo/")) throw new NotFoundException("No school logo");
+    const extension = key.split(".").pop()!.toLowerCase();
+    const type = extension === "png" ? "image/png" : extension === "webp" ? "image/webp" : "image/jpeg";
+    return { body: await this.storage.get(key), type };
   }
 }
 
 @Controller("school-profile")
 @UseGuards(JwtAuthGuard, PoliciesGuard)
+@UseInterceptors(StoredImageUrlInterceptor)
 export class SchoolProfileController {
   constructor(private readonly service: SchoolProfileService) {}
 
@@ -98,5 +106,23 @@ export class SchoolProfileController {
       throw new BadRequestException("Logo file is required");
     }
     return this.service.uploadLogo(file);
+  }
+}
+
+/**
+ * The school logo with no login, for emails (via the web app's /school-logo
+ * route; see emailLogoUrl). Its own controller because the guarded one above
+ * applies to every route in it, same reason as ReportCardVerificationController.
+ */
+@Controller("school-profile/logo")
+export class SchoolLogoController {
+  constructor(private readonly service: SchoolProfileService) {}
+
+  @Get()
+  @Header("Cache-Control", "public, max-age=86400")
+  @Header("X-Content-Type-Options", "nosniff")
+  async get() {
+    const { body, type } = await this.service.logoFile();
+    return new StreamableFile(body, { type });
   }
 }

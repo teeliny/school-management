@@ -19,6 +19,7 @@ import {
   formatPersonName,
   QUEUE_NAMES,
   reportCardPdfKey,
+  storedImageKey,
   type ReportCardGenerationJob,
 } from "@school/types";
 import { isStudentInTerm, studentInTermWhere } from "../common/student-status-scope";
@@ -518,15 +519,18 @@ export class ReportCardProcessor extends WorkerHost {
    * (User.avatarUrl). Neither is required content, so a bad/unreachable URL
    * just omits the image rather than failing report generation.
    */
-  private async fetchImageBuffer(url: string): Promise<Buffer | null> {
+  private async fetchImageBuffer(stored: string): Promise<Buffer | null> {
+    const key = storedImageKey(stored);
+    const label = key ?? stored.split("?")[0];
     try {
-      const response = await fetch(url);
+      if (key) return await this.storage.get(key);
+      const response = await fetch(stored);
       if (response.ok) {
         return Buffer.from(await response.arrayBuffer());
       }
-      this.logger.warn(`Image fetch returned ${response.status}, omitting from report card: ${url}`);
+      this.logger.warn(`Image fetch returned ${response.status}, omitting from report card: ${label}`);
     } catch (error) {
-      this.logger.warn(`Failed to fetch image, omitting from report card: ${error}`);
+      this.logger.warn(`Failed to load image ${label}, omitting from report card: ${error}`);
     }
     return null;
   }

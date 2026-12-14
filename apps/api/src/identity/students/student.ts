@@ -18,6 +18,7 @@ import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
 import { AssignmentType, ClassLevelCategory, EnrollmentStatus, InvoiceStatus, Prisma, Role, StudentStatus } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
+import { StoredImageUrlInterceptor } from "../../common/stored-image-url.interceptor";
 import { JwtAuthGuard } from "../../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../../casl/policies.guard";
 import { CheckPolicies } from "../../casl/check-policies.decorator";
@@ -74,7 +75,6 @@ function parseAsOf(value: string | undefined): Date | undefined {
   return date;
 }
 
-const SIGNED_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
 const MAX_PHOTO_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_PHOTO_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
@@ -467,10 +467,8 @@ export class StudentService {
 
   /**
    * Passport photo for the term report card (report-card.processor.ts,
-   * apps/worker, renders User.avatarUrl if set). Stores a freshly-signed
-   * URL directly on User.avatarUrl — same "store the signed URL, not the
-   * key" convention TermReportCard.pdfUrl already uses — rather than a
-   * stable public URL, since StorageAdapter only exposes signed URLs.
+   * apps/worker, renders User.avatarUrl if set). Stores the
+   * object key on User.avatarUrl; StoredImageUrlInterceptor signs it on read.
    *
    * Admin/Super-Admin can upload for any student (isOverride, computed by
    * the controller from CASL's "manage StudentProfile"); anyone else must
@@ -488,10 +486,9 @@ export class StudentService {
 
     const key = `student-photos/${studentId}/${Date.now()}-${file.originalname}`;
     await this.storage.put(key, file.buffer, file.mimetype);
-    const avatarUrl = await this.storage.getSignedUrl(key, SIGNED_URL_TTL_SECONDS);
 
-    await this.prisma.user.update({ where: { id: student.userId }, data: { avatarUrl } });
-    return { avatarUrl };
+    await this.prisma.user.update({ where: { id: student.userId }, data: { avatarUrl: key } });
+    return { avatarUrl: key };
   }
 
   private async assertIsClassTeacherFor(userId: string, classArmId: string | null): Promise<void> {
@@ -734,6 +731,7 @@ export class StudentService {
 
 @Controller("students")
 @UseGuards(JwtAuthGuard, PoliciesGuard)
+@UseInterceptors(StoredImageUrlInterceptor)
 export class StudentController {
   constructor(
     private readonly service: StudentService,

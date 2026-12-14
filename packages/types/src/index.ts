@@ -8,6 +8,7 @@ export * from "./fees-rules";
 export * from "./notifications";
 export * from "./scheduling";
 export * from "./email-template";
+export * from "./stored-images";
 export * from "./person-name";
 export * from "./assessment-progress";
 

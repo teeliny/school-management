@@ -7,8 +7,10 @@ import {
   Param,
   Patch,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service";
+import { StoredImageUrlInterceptor } from "../../common/stored-image-url.interceptor";
 import { JwtAuthGuard } from "../../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../../casl/policies.guard";
 import { CheckPolicies } from "../../casl/check-policies.decorator";
@@ -84,6 +86,7 @@ export class StaffProfileService {
 // no create endpoint here.
 @Controller("staff-profiles")
 @UseGuards(JwtAuthGuard, PoliciesGuard)
+@UseInterceptors(StoredImageUrlInterceptor)
 export class StaffProfileController {
   constructor(
     private readonly service: StaffProfileService,

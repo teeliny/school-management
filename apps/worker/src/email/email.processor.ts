@@ -3,7 +3,7 @@ import { Processor, WorkerHost } from "@nestjs/bullmq";
 import { ConfigService } from "@nestjs/config";
 import type { Job } from "bullmq";
 import { Resend } from "resend";
-import { formatFromAddress, QUEUE_NAMES, renderEmailHtml, renderEmailText, textToBodyHtml, type EmailDispatchJob } from "@school/types";
+import { emailLogoUrl, formatFromAddress, QUEUE_NAMES, renderEmailHtml, renderEmailText, textToBodyHtml, type EmailDispatchJob } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -19,6 +19,7 @@ export class EmailProcessor extends WorkerHost {
   private readonly logger = new Logger(EmailProcessor.name);
   private readonly resend: Resend | null;
   private readonly fromEmail: string;
+  private readonly webBaseUrl: string | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -29,6 +30,7 @@ export class EmailProcessor extends WorkerHost {
     this.resend = apiKey ? new Resend(apiKey) : null;
     this.fromEmail =
       config.get<string>("RESEND_FROM_EMAIL") ?? "no-reply@example.com";
+    this.webBaseUrl = config.get<string>("WEB_BASE_URL");
   }
 
   async process(job: Job<EmailDispatchJob>): Promise<void> {
@@ -38,7 +40,7 @@ export class EmailProcessor extends WorkerHost {
     const schoolName = school?.name ?? "Your School";
     const templateParams = {
       schoolName,
-      logoUrl: school?.logoUrl,
+      logoUrl: emailLogoUrl(school?.logoUrl, this.webBaseUrl),
       heading: subject,
       bodyHtml: textToBodyHtml(body),
       footerNote: school?.contactEmail ? `Questions? Contact ${school.contactEmail}.` : undefined,

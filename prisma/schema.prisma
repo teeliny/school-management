@@ -50,6 +50,7 @@ model User {
   middleName   String?
   gender       Gender?
   dateOfBirth  DateTime?  @db.Date
+  // A storage object key, not a URL (see @school/types' storedImageKey).
   avatarUrl    String?
   status       UserStatus @default(invited)
   lastLoginAt  DateTime?
@@ -143,6 +144,7 @@ model SchoolProfile {
   id           String   @id @default(uuid())
   name         String
   address      String?
+  // A storage object key, not a URL (see @school/types' storedImageKey).
   logoUrl      String?
   contactEmail String?
   contactPhone String?

@@ -1,7 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Resend } from "resend";
-import { formatFromAddress, renderEmailHtml, renderEmailText } from "@school/types";
+import { emailLogoUrl, formatFromAddress, renderEmailHtml, renderEmailText } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 
 export interface SendEmailInput {
@@ -42,7 +42,7 @@ export class MailerService {
     const school = await this.prisma.schoolProfile.findFirst();
     const params = {
       schoolName: school?.name ?? "Your School",
-      logoUrl: school?.logoUrl,
+      logoUrl: emailLogoUrl(school?.logoUrl, this.config.get<string>("WEB_BASE_URL")),
       heading: input.heading ?? input.subject,
       bodyHtml: input.html,
       ctaLabel: input.ctaLabel,
