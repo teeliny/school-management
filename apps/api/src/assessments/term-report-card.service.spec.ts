@@ -23,6 +23,7 @@ function buildPrismaMock() {
     skillRating: { findMany: jest.fn() },
     reportComment: { findFirst: jest.fn(), findMany: jest.fn() },
     studentGuardian: { findMany: jest.fn().mockResolvedValue([]) },
+    assessmentComponent: { count: jest.fn().mockResolvedValue(4) },
   };
 }
 
@@ -235,6 +236,18 @@ describe("TermReportCardService.publish — FULL_TERM completeness gate (PRD FR4
     await expect(service.publish("rc-1")).resolves.toBeDefined();
   });
 
+  it("ignores subjects for a skills-only class group (no assessment components), but still needs skills and comments", async () => {
+    mockAllComplete();
+    prisma.assessmentComponent.count.mockResolvedValue(0);
+    prisma.subjectTermResult.findMany.mockResolvedValue([]);
+    prisma.termReportCard.update.mockResolvedValue({ id: "rc-1", status: TermReportCardStatus.PUBLISHED });
+    await service.publish("rc-1");
+    expect(prisma.termReportCard.update).toHaveBeenCalled();
+
+    prisma.skillRating.findMany.mockResolvedValue([]);
+    await expect(service.publish("rc-1")).rejects.toThrow("Missing SkillRating");
+  });
+
   it("rejects when a SubjectTermResult is missing for an actively-enrolled subject", async () => {
     mockAllComplete();
     prisma.subjectTermResult.findMany.mockResolvedValue([]);
@@ -321,6 +334,21 @@ describe("TermReportCardService.classReadiness / generateForClass", () => {
     expect(b.ready).toBe(false);
     expect(b.missing).toEqual([
       "Missing SubjectTermResult for 1 actively-enrolled subject(s)",
+      "Missing SkillRating for 1 active skill assessment item(s)",
+      "Missing CLASS_TEACHER comment",
+      "Missing PRINCIPAL comment",
+    ]);
+  });
+
+  it("doesn't count subjects as missing for a skills-only class group", async () => {
+    mockStudentAComplete();
+    prisma.assessmentComponent.count.mockResolvedValue(0);
+    prisma.subjectTermResult.findMany.mockResolvedValue([]);
+
+    const result = await service.classReadiness("arm-1", "term-1");
+
+    expect(result.students.find((s) => s.studentId === "student-a")!.ready).toBe(true);
+    expect(result.students.find((s) => s.studentId === "student-b")!.missing).toEqual([
       "Missing SkillRating for 1 active skill assessment item(s)",
       "Missing CLASS_TEACHER comment",
       "Missing PRINCIPAL comment",

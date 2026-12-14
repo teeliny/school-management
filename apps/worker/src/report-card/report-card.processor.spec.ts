@@ -350,7 +350,7 @@ describe("ReportCardProcessor.process — FULL_TERM (breakdown, prior terms, ann
     prisma.studentProfile.findUniqueOrThrow.mockResolvedValue(STUDENT);
     prisma.term.findUniqueOrThrow.mockResolvedValue(TERM_1);
     prisma.term.findMany.mockResolvedValue([TERM_1]);
-    prisma.assessmentComponent.findMany.mockResolvedValue([]);
+    prisma.assessmentComponent.findMany.mockResolvedValue([{ id: "comp-exam", name: "EXAM", maxScore: 100 }]);
     prisma.scoreEntry.findMany.mockResolvedValue([]);
     prisma.skillRating.findMany.mockResolvedValue([]);
     prisma.reportComment.findFirst.mockResolvedValue(null);
@@ -360,6 +360,24 @@ describe("ReportCardProcessor.process — FULL_TERM (breakdown, prior terms, ann
       logoUrl: null,
       attendanceGranularity: "DAILY",
     });
+  });
+
+  it("leaves subjects and the overall out when the class group has no assessment components (skills-only, e.g. Reception)", async () => {
+    prisma.assessmentComponent.findMany.mockResolvedValue([]);
+    // A 0 placeholder written at enrolment must never reach the report.
+    prisma.subjectTermResult.findMany.mockResolvedValue([
+      { subjectId: "s", totalScore: 0, grade: "F", remark: "Fail", position: 1, subject: { name: "RHYMES", parentSubjectId: null } },
+    ]);
+    const render = jest.spyOn(reportCardPdfUtil, "renderFullTermPdf");
+
+    await processor.process({ data: { studentId: "student-1", termId: "term-1", reportType: "FULL_TERM" } } as never);
+
+    expect(render.mock.calls[0]![0]).toMatchObject({ subjects: [], components: [], overallAverage: null });
+    expect(subjectTermResults.computeAnnualSummary).not.toHaveBeenCalled();
+    expect(prisma.termReportCard.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "READY", overallScore: null, overallGrade: null }) }),
+    );
+    render.mockRestore();
   });
 
   it("falls back to this term's own totals when computeAnnualSummary returns null (not the session's last term)", async () => {

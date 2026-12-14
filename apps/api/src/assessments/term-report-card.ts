@@ -29,7 +29,7 @@ import {
 } from "@prisma/client";
 import { formatPersonName, QUEUE_NAMES, reportCardPdfKey, type ReportCardGenerationJob } from "@school/types";
 import { studentInTermWhere } from "../common/student-status-scope";
-import { requiredSkillItemsWhere } from "./skill-applicability";
+import { isSkillsOnly, requiredSkillItemsWhere } from "./skill-applicability";
 import { PrismaService } from "../prisma/prisma.service";
 import { hashToken } from "../common/crypto/token";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -308,9 +308,14 @@ export class TermReportCardService {
     }
     const term = await this.prisma.term.findUniqueOrThrow({ where: { id: termId } });
 
-    const enrollments = await this.prisma.studentSubjectEnrollment.findMany({
-      where: { studentId, classArmId: student.currentClass.id, termId, status: EnrollmentStatus.ACTIVE },
-    });
+    // A skills-only class group (Reception) has enrolments but never any
+    // results, so subjects aren't part of its gate.
+    const skillsOnly = await isSkillsOnly(this.prisma, termId, student.currentClass.classLevel.category);
+    const enrollments = skillsOnly
+      ? []
+      : await this.prisma.studentSubjectEnrollment.findMany({
+          where: { studentId, classArmId: student.currentClass.id, termId, status: EnrollmentStatus.ACTIVE },
+        });
     const results = await this.prisma.subjectTermResult.findMany({ where: { studentId, termId } });
     const missingSubjects = enrollments.filter((e) => !results.some((r) => r.subjectId === e.subjectId));
     if (missingSubjects.length > 0) {
@@ -359,6 +364,7 @@ export class TermReportCardService {
     });
     const studentIds = students.map((s) => s.id);
 
+    const skillsOnly = await isSkillsOnly(this.prisma, termId, classArm.classLevel.category);
     const [enrollments, results, activeSkillItems, ratings, comments] = await Promise.all([
       this.prisma.studentSubjectEnrollment.findMany({
         where: { studentId: { in: studentIds }, classArmId, termId, status: EnrollmentStatus.ACTIVE },
@@ -378,7 +384,7 @@ export class TermReportCardService {
     const readiness = students.map((student): ClassReadinessEntry => {
       const missing: string[] = [];
 
-      const missingSubjects = enrollments
+      const missingSubjects = (skillsOnly ? [] : enrollments)
         .filter((e) => e.studentId === student.id)
         .filter((e) => !results.some((r) => r.studentId === student.id && r.subjectId === e.subjectId));
       if (missingSubjects.length > 0) {

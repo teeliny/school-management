@@ -270,10 +270,18 @@ export class ReportCardProcessor extends WorkerHost {
       orderBy: [{ type: "asc" }, { sequence: "asc" }],
     });
 
-    const results = await this.prisma.subjectTermResult.findMany({
-      where: { studentId, termId },
-      include: { subject: true },
-    });
+    // No assessment components for the term = a skills-only class group
+    // (Reception): the report leaves subjects and the overall average out.
+    // Any SubjectTermResult rows are 0 placeholders from the per-enrolment
+    // recompute, never real results, so they must not reach the report.
+    // Same rule as apps/api's isSkillsOnly (skill-applicability.ts).
+    const skillsOnly = components.length === 0;
+    const results = skillsOnly
+      ? []
+      : await this.prisma.subjectTermResult.findMany({
+          where: { studentId, termId },
+          include: { subject: true },
+        });
 
     // A grouped subject's children each carry their own SubjectTermResult
     // row too (SubjectTermResultService.aggregateForClassCategoryTerm, "for
@@ -331,7 +339,7 @@ export class ReportCardProcessor extends WorkerHost {
           })
         : [];
 
-    const annual = await this.subjectTermResults.computeAnnualSummary(studentId, termId);
+    const annual = skillsOnly ? null : await this.subjectTermResults.computeAnnualSummary(studentId, termId);
 
     const ratings = await this.prisma.skillRating.findMany({
       where: { studentId, termId },

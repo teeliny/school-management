@@ -18,10 +18,9 @@ import {
   type ReportComment,
   ReportCommentType,
   ReportWindowStatus,
-  SkillGroupValueType,
   StudentStatus,
 } from "@prisma/client";
-import { performanceBand } from "@school/types";
+import { performanceBand, type PerformanceBand } from "@school/types";
 import { IsIn, IsUUID } from "class-validator";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -32,7 +31,7 @@ import { AbilityFactory } from "../casl/ability.factory";
 import { CommentSuggestionService } from "./comment-suggestion";
 import { ReportCommentService } from "./report-comment";
 import { BroadsheetService } from "./broadsheet";
-import { requiredSkillItemsWhere } from "./skill-applicability";
+import { isFullyRated, isSkillsOnly } from "./skill-applicability";
 
 type AutoCommentType = typeof ReportCommentType.CLASS_TEACHER | typeof ReportCommentType.PRINCIPAL;
 
@@ -49,7 +48,8 @@ const FIRST_SWEEP_DELAY_MS = 60 * 1000;
  *   built from ratings). Triggered synchronously by SkillRatingService.rate
  *   on the write that completes the set, and by the sweep for OPEN report
  *   windows (catches a save whose generation never ran).
- * - PRINCIPAL: once every ACTIVE subject enrolment has a SubjectTermResult.
+ * - PRINCIPAL: once every ACTIVE subject enrolment has a SubjectTermResult
+ *   (or, for a skills-only class group like Reception, once fully rated).
  *   Those are computed by the worker, not on an API request, so this is
  *   driven by the sweep below (and by POST /report-comments/auto when the
  *   principal panel opens a student with no comment).
@@ -139,7 +139,7 @@ export class ReportCommentAutoGenerator implements OnApplicationBootstrap, OnMod
         include: { currentClass: { include: { classLevel: true } } },
       });
       if (!student.currentClass) return null;
-      if (!(await this.isFullyRated(studentId, termId, student.currentClass.academicSessionId, student.currentClass.classLevel.category))) {
+      if (!(await isFullyRated(this.prisma, studentId, termId, student.currentClass.academicSessionId, student.currentClass.classLevel.category))) {
         return this.existing(studentId, termId, ReportCommentType.CLASS_TEACHER);
       }
       const skills = await this.suggestions.savedSkillSummary(studentId, termId);
@@ -164,16 +164,17 @@ export class ReportCommentAutoGenerator implements OnApplicationBootstrap, OnMod
       });
       if (!student.currentClass) return null;
 
-      let average = opts.average;
-      if (average === undefined) {
+      let band: PerformanceBand;
+      if (opts.average !== undefined) {
+        band = performanceBand(opts.average);
+      } else {
         try {
-          average = await this.suggestions.completedAverage(studentId, termId, student.currentClass.id);
+          ({ band } = await this.suggestions.principalBand(studentId, termId, student.currentClass.id));
         } catch (error) {
           if (error instanceof ConflictException) return this.existing(studentId, termId, ReportCommentType.PRINCIPAL);
           throw error;
         }
       }
-      const band = performanceBand(average);
       const author =
         opts.authorStaffId !== undefined ? opts.authorStaffId : await this.sectionHeadStaffId(student.currentClass.classLevel.category);
       return this.writeIfNeeded(studentId, termId, ReportCommentType.PRINCIPAL, `band:${band}`, author, () =>
@@ -231,11 +232,23 @@ export class ReportCommentAutoGenerator implements OnApplicationBootstrap, OnMod
       select: { id: true, classLevel: { select: { category: true } } },
     });
     const finalByCategory = new Map<ClassLevelCategory, boolean>();
+    const skillsOnlyByCategory = new Map<ClassLevelCategory, boolean>();
     for (const [classArmId, studentIds] of byArm) {
       // Result rows exist as 0 placeholders until the worker's real
       // aggregation, which only runs once every component is closed.
       const category = arms.find((a) => a.id === classArmId)?.classLevel.category;
       if (!category) continue;
+      if (!skillsOnlyByCategory.has(category)) {
+        skillsOnlyByCategory.set(category, await isSkillsOnly(this.prisma, termId, category));
+      }
+      if (skillsOnlyByCategory.get(category)) {
+        // No results or broadsheet to read: runPrincipal works the band out
+        // from the student's ratings, and does nothing until fully rated.
+        for (const studentId of studentIds) {
+          written += await this.countIfWritten(() => this.runPrincipal(studentId, termId), studentId, ReportCommentType.PRINCIPAL);
+        }
+        continue;
+      }
       if (!finalByCategory.has(category)) {
         finalByCategory.set(category, (await this.suggestions.unfinishedComponents(termId, category)).length === 0);
       }
@@ -285,21 +298,6 @@ export class ReportCommentAutoGenerator implements OnApplicationBootstrap, OnMod
       this.logger.warn(`Auto ${commentType} comment failed for student ${studentId}: ${String(error)}`);
       return 0;
     }
-  }
-
-  private async isFullyRated(studentId: string, termId: string, academicSessionId: string, category: ClassLevelCategory): Promise<boolean> {
-    const [items, ratings] = await Promise.all([
-      this.prisma.skillAssessmentItem.findMany({
-        where: requiredSkillItemsWhere(academicSessionId, category),
-        select: { id: true, group: { select: { valueType: true } } },
-      }),
-      this.prisma.skillRating.findMany({ where: { studentId, termId }, select: { skillAssessmentItemId: true, rating: true, rangeText: true } }),
-    ]);
-    if (items.length === 0 || !items.some((i) => i.group.valueType === SkillGroupValueType.RATING)) return false;
-    return items.every((item) => {
-      const rating = ratings.find((r) => r.skillAssessmentItemId === item.id);
-      return item.group.valueType === SkillGroupValueType.RATING ? Boolean(rating?.rating) : Boolean(rating?.rangeText?.trim());
-    });
   }
 
   private existing(studentId: string, termId: string, commentType: AutoCommentType) {

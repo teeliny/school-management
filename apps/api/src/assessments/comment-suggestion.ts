@@ -37,6 +37,7 @@ import { ReportCommentService } from "./report-comment";
 import { BroadsheetService } from "./broadsheet";
 import { CommentLlmGenerator, type LlmCommentInput } from "./comment-llm";
 import { classTeacherSuggestions, principalSuggestions, type SkillSummary } from "./comment-templates";
+import { isFullyRated, isSkillsOnly } from "./skill-applicability";
 import { CommentSuggestionDto } from "./dto/comment-suggestion.dto";
 
 const SUGGESTION_COUNT = 5;
@@ -62,6 +63,18 @@ export function isAcceptableComment(
 }
 
 const STRENGTH: SkillRatingValue[] = [SkillRatingValue.EXCELLENT, SkillRatingValue.VERY_GOOD];
+const RATING_POINTS: Record<SkillRatingValue, number> = { EXCELLENT: 5, VERY_GOOD: 4, GOOD: 3, FAIR: 2, POOR: 1 };
+
+/** Performance band for a skills-only student: the mean rating, rounded to the nearest rating. */
+export function bandFromRatings(ratings: SkillRatingValue[]): PerformanceBand {
+  const mean = ratings.reduce((sum, rating) => sum + RATING_POINTS[rating], 0) / ratings.length;
+  if (mean >= 4.5) return "EXCELLENT";
+  if (mean >= 3.5) return "VERY_GOOD";
+  if (mean >= 2.5) return "GOOD";
+  if (mean >= 1.5) return "FAIR";
+  return "POOR";
+}
+
 const WEAK: SkillRatingValue[] = [SkillRatingValue.FAIR, SkillRatingValue.POOR];
 
 /**
@@ -104,11 +117,10 @@ export class CommentSuggestionService {
       return this.withLlm(templates, { commentType: "CLASS_TEACHER", firstName, pronouns, skills });
     }
 
-    const average = await this.completedAverage(dto.studentId, dto.termId, student.currentClassId);
-    const band = performanceBand(average);
+    const { band, average } = await this.principalBand(dto.studentId, dto.termId, student.currentClassId);
     const templates = principalSuggestions(band, ctx, SUGGESTION_COUNT);
     const result = await this.withLlm(templates, { commentType: "PRINCIPAL", firstName, pronouns, band });
-    return { ...result, band, average: Math.round(average * 100) / 100 };
+    return { ...result, band, ...(average === undefined ? {} : { average: Math.round(average * 100) / 100 }) };
   }
 
   /**
@@ -259,6 +271,28 @@ export class CommentSuggestionService {
     return components
       .filter((c) => c.status !== AssessmentComponentStatus.CLOSED && c.status !== AssessmentComponentStatus.PUBLISHED)
       .map((c) => c.name);
+  }
+
+  /**
+   * The band a PRINCIPAL comment is written for: from the final term average,
+   * or for a skills-only class group (isSkillsOnly, e.g. Reception) from the
+   * student's skill ratings once every applicable skill is filled in. 409s
+   * until those inputs are complete.
+   */
+  async principalBand(studentId: string, termId: string, classArmId: string | null): Promise<{ band: PerformanceBand; average?: number }> {
+    if (!classArmId) {
+      throw new BadRequestException("Student has no current class");
+    }
+    const arm = await this.prisma.classArm.findUniqueOrThrow({ where: { id: classArmId }, include: { classLevel: true } });
+    if (!(await isSkillsOnly(this.prisma, termId, arm.classLevel.category))) {
+      const average = await this.completedAverage(studentId, termId, classArmId);
+      return { band: performanceBand(average), average };
+    }
+    if (!(await isFullyRated(this.prisma, studentId, termId, arm.academicSessionId, arm.classLevel.category))) {
+      throw new ConflictException("Skill ratings incomplete: rate every skill first");
+    }
+    const ratings = await this.prisma.skillRating.findMany({ where: { studentId, termId, rating: { not: null } }, select: { rating: true } });
+    return { band: bandFromRatings(ratings.flatMap((r) => (r.rating ? [r.rating] : []))) };
   }
 
   /**

@@ -101,6 +101,23 @@ describe("report card PDFs are always one A4 page", () => {
   it.each([
     ["Primary: 21 subjects, 4 components, 10 skills, long comments", content()],
     [
+      "Reception: skills only, no subjects or average",
+      content({
+        subjects: [],
+        components: [],
+        overallAverage: null,
+        overallGrade: null,
+        overallRemark: null,
+        skillGroups: [
+          skillGroup("Affective/Cognitive Skills", 6),
+          skillGroup("Psychomotor Skills", 4),
+          skillGroup("Social & Character Skills", 13),
+          skillGroup("Letters", 3, "A - M"),
+          skillGroup("Numbers", 4, "1 - 20"),
+        ],
+      }),
+    ],
+    [
       "Reception: 10 subjects, 30 skills in 4 groups",
       content({
         subjects: subjects(10),

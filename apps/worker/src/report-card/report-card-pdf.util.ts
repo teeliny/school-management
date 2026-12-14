@@ -685,10 +685,13 @@ function fullTermBody(content: FullTermContent, meta: ReportCardMeta): Body {
   return (ctx) => {
     renderHeader(ctx, meta, "Term Report Card");
 
-    sectionHeader(ctx, "Subject Results");
-    if (content.subjects.length === 0) {
+    // No components = a skills-only class group (Reception, see
+    // ReportCardProcessor.generateFullTerm): no subject table or average.
+    const skillsOnly = content.components.length === 0;
+    if (!skillsOnly) sectionHeader(ctx, "Subject Results");
+    if (!skillsOnly && content.subjects.length === 0) {
       emptyPlaceholder(ctx, "No subject results recorded yet — scores haven't been finalized for this term.");
-    } else {
+    } else if (!skillsOnly) {
       // Prior-term total columns, one per earlier term in the session, shown
       // most-recent first so they read away from this term's Total; the
       // annual average column only exists on the session's last term.
@@ -722,7 +725,7 @@ function fullTermBody(content: FullTermContent, meta: ReportCardMeta): Body {
     ]
       .filter(Boolean)
       .join("     ");
-    const boxes = [{ label: content.isAnnual ? "Annual Summary" : "Term Summary", text: summaryLine }];
+    const boxes = skillsOnly ? [] : [{ label: content.isAnnual ? "Annual Summary" : "Term Summary", text: summaryLine }];
     if (content.attendance) {
       const percentageText = content.attendance.percentage === null ? "-" : `${content.attendance.percentage}%`;
       boxes.push({
@@ -730,7 +733,7 @@ function fullTermBody(content: FullTermContent, meta: ReportCardMeta): Body {
         text: `Days present: ${content.attendance.daysPresent} / ${content.attendance.schoolDaysOpened}     Attendance: ${percentageText}`,
       });
     }
-    renderStatBoxRow(ctx, boxes);
+    if (boxes.length > 0) renderStatBoxRow(ctx, boxes);
 
     renderSkillColumns(ctx, content.skillGroups);
 

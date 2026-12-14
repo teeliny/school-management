@@ -112,6 +112,9 @@ export interface BroadsheetResponse {
   // only computed once every component closes). `openComponents` names them.
   provisional: boolean;
   openComponents: string[];
+  // No assessment components at all for the period: a class group assessed
+  // on skills only (Reception, see isSkillsOnly), so there are no scores to show.
+  skillsOnly: boolean;
   // Count of every student in scope, before `skip`/`take` slice the page —
   // same "row count independent of the page returned" contract as
   // StudentService.findAllForUser's `{ data, total }`.
@@ -240,6 +243,7 @@ export class BroadsheetService {
       total: 0,
       provisional: false,
       openComponents: [],
+      skillsOnly: false,
     };
     if (classArmIds.length === 0) return emptyResponse;
 
@@ -407,6 +411,7 @@ export class BroadsheetService {
       total,
       provisional: provisionalTermIds.length > 0,
       openComponents,
+      skillsOnly: components.length === 0,
     };
   }
 

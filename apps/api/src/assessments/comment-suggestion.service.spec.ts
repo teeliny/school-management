@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { SkillGroupValueType } from "@prisma/client";
 import { mentionsOnlyBand, pronounsFor } from "@school/types";
-import { CommentSuggestionService, isAcceptableComment } from "./comment-suggestion";
+import { bandFromRatings, CommentSuggestionService, isAcceptableComment } from "./comment-suggestion";
 import type { RequestUser } from "../auth/jwt.strategy";
 import type { CommentSuggestionDto } from "./dto/comment-suggestion.dto";
 
@@ -23,6 +23,7 @@ function setup(opts: { gender?: "MALE" | "FEMALE" | null; llmEnabled?: boolean; 
     classArm: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "arm-1", classLevel: { category: "SSS" } }) },
     reportWindow: { findFirst: jest.fn().mockResolvedValue({ status: "OPEN" }) },
     assessmentComponent: {
+      count: jest.fn().mockResolvedValue(2),
       findMany: jest.fn().mockResolvedValue([
         { name: "1ST TEST", status: "CLOSED" },
         { name: "EXAMINATION", status: "PUBLISHED" },
@@ -103,6 +104,37 @@ describe("CommentSuggestionService.suggest", () => {
     ]);
     await expect(service.suggest(dto(), USER, false)).rejects.toThrow("Results not final yet: still open — EXAMINATION");
     expect(broadsheet.build).not.toHaveBeenCalled();
+  });
+
+  it("PRINCIPAL: a skills-only class group gets suggestions from its skill ratings, once every skill is filled in", async () => {
+    const { service, prisma, broadsheet } = setup();
+    prisma.assessmentComponent.count.mockResolvedValue(0);
+    prisma.subjectTermResult.findMany.mockResolvedValue([]);
+    prisma.skillAssessmentItem.findMany.mockResolvedValue([
+      { id: "a", group: { valueType: "RATING" } },
+      { id: "b", group: { valueType: "RATING" } },
+      { id: "c", group: { valueType: "RANGE_TEXT" } },
+    ]);
+    const rated = [
+      { skillAssessmentItemId: "a", rating: "VERY_GOOD", rangeText: null },
+      { skillAssessmentItemId: "b", rating: "GOOD", rangeText: null },
+    ];
+    prisma.skillRating.findMany.mockResolvedValue(rated);
+    await expect(service.suggest(dto(), USER, false)).rejects.toThrow("Skill ratings incomplete");
+
+    prisma.skillRating.findMany.mockResolvedValue([...rated, { skillAssessmentItemId: "c", rating: null, rangeText: "1-20" }]);
+    const res = await service.suggest(dto(), USER, false);
+    expect(res.band).toBe("VERY_GOOD");
+    expect(res.average).toBeUndefined();
+    for (const s of res.suggestions) expect(mentionsOnlyBand(s, "VERY_GOOD")).toBe(true);
+    expect(broadsheet.build).not.toHaveBeenCalled();
+  });
+
+  it("bandFromRatings rounds the mean rating to the nearest rating", () => {
+    expect(bandFromRatings(["EXCELLENT", "EXCELLENT", "GOOD"])).toBe("VERY_GOOD");
+    expect(bandFromRatings(["EXCELLENT", "VERY_GOOD"])).toBe("EXCELLENT");
+    expect(bandFromRatings(["FAIR"])).toBe("FAIR");
+    expect(bandFromRatings(["POOR"])).toBe("POOR");
   });
 
   it("PRINCIPAL: refuses with 409 while any enrolled subject lacks a result", async () => {
