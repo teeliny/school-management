@@ -1,10 +1,12 @@
 import { BadRequestException } from "@nestjs/common";
 import { UserStatus } from "@prisma/client";
+import * as argon2 from "argon2";
 import { AuthService } from "./auth.service";
 
 function buildDeps(overrides: { user?: unknown } = {}) {
   const userService = {
     findByEmail: jest.fn().mockResolvedValue(overrides.user ?? null),
+    findByEmailForLogin: jest.fn().mockResolvedValue(overrides.user ?? null),
     findById: jest.fn(),
   };
   const jwtService = { signAsync: jest.fn() };
@@ -27,6 +29,18 @@ function buildDeps(overrides: { user?: unknown } = {}) {
   );
   return { service, userService, prisma, config, notifications, redis };
 }
+
+describe("AuthService.validateCredentials", () => {
+  it("checks the password against the login-only lookup, since every other read omits passwordHash", async () => {
+    const user = { id: "user-1", status: UserStatus.active, passwordHash: await argon2.hash("right-password") };
+    const { service, userService } = buildDeps({ user });
+
+    await expect(service.validateCredentials("a@b.com", "right-password")).resolves.toBe(user);
+    await expect(service.validateCredentials("a@b.com", "wrong-password")).resolves.toBeNull();
+    expect(userService.findByEmailForLogin).toHaveBeenCalledWith("a@b.com");
+    expect(userService.findByEmail).not.toHaveBeenCalled();
+  });
+});
 
 describe("AuthService.forgotPassword", () => {
   it("does nothing (but doesn't throw) for an unregistered email — no account enumeration", async () => {

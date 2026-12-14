@@ -52,7 +52,7 @@ export class AuthService {
   ) {}
 
   async validateCredentials(email: string, password: string) {
-    const user = await this.userService.findByEmail(email);
+    const user = await this.userService.findByEmailForLogin(email);
     if (!user || user.status !== UserStatus.active || !user.passwordHash) {
       return null;
     }

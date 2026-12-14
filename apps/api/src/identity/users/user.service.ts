@@ -29,6 +29,15 @@ export class UserService {
     });
   }
 
+  /** The only read that returns `passwordHash` (PrismaService omits it everywhere else). Never put the result in a response. */
+  findByEmailForLogin(email: string): Promise<UserWithRoles | null> {
+    return this.prisma.user.findUnique({
+      where: { email: UserService.normalizeEmail(email) },
+      include: { roles: true },
+      omit: { passwordHash: false },
+    });
+  }
+
   findById(id: string): Promise<UserWithRoles | null> {
     return this.prisma.user.findUnique({
       where: { id },
