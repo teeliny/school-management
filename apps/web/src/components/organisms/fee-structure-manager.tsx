@@ -13,6 +13,7 @@ import { MultiSelect } from "../molecules/multi-select";
 import { SkeletonList } from "../molecules/skeleton-list";
 import { EmptyState } from "../molecules/empty-state";
 import { FeeStructureAssignmentPanel } from "./fee-structure-assignment-panel";
+import { CopyFeeStructuresDialog } from "./copy-fee-structures-dialog";
 import { FeeStructureWaiverPanel } from "./fee-structure-waiver-panel";
 import {
   AlertDialog,
@@ -230,6 +231,23 @@ export function FeeStructureManager() {
 
       {termId && (
         <>
+          {structures && structures.length > 0 && (
+            <div className="flex justify-end">
+              <CopyFeeStructuresDialog
+                key={termId}
+                sourceTermId={termId}
+                sourceTermName={terms.find((term) => term.id === termId)?.name ?? "this term"}
+                fees={structures.map((structure) => ({
+                  id: structure.id,
+                  name: structure.name,
+                  amount: structure.amount,
+                  isMandatory: structure.isMandatory,
+                  classLevelNames: classLevelNames(structure.classLevels),
+                }))}
+                sessions={sessions}
+              />
+            </div>
+          )}
           <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
             {structures === null && <SkeletonList rows={3} />}
             {structures?.map((structure) =>

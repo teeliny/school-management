@@ -6,7 +6,7 @@ import { switchMap, tap } from "rxjs/operators";
 import { PrismaService } from "../prisma/prisma.service";
 import { AUDIT_KEY, AuditOptions } from "./audited.decorator";
 
-const KNOWN_VERBS = ["approve", "reject", "revoke", "resend", "sync", "accept", "transfer", "swap", "reset-password"];
+const KNOWN_VERBS = ["approve", "reject", "revoke", "resend", "sync", "accept", "transfer", "swap", "reset-password", "copy"];
 
 /**
  * Escape hatch for a route the generic `:id`-param before-fetch can't
