@@ -421,6 +421,31 @@ describe("SubjectTermResultService.recomputeForStudentSubjectTerm (opt-in stalen
     });
   });
 
+  it("uses the job's reason, and flags classmates' full-term cards in the re-ranked subjects", async () => {
+    await service.recomputeForStudentSubjectTerm({
+      studentId: "student-1",
+      subjectId: "subj-math",
+      classArmId: "arm-1",
+      termId: "term-1",
+      reason: "Score changed after results were computed",
+    });
+
+    expect(prisma.termReportCard.updateMany).toHaveBeenCalledWith({
+      where: { studentId: "student-1", termId: "term-1", status: { in: ["READY", "PUBLISHED"] } },
+      data: { needsRegeneration: true, staleReason: "Score changed after results were computed", staleSince: expect.any(Date) },
+    });
+    expect(prisma.termReportCard.updateMany).toHaveBeenCalledWith({
+      where: {
+        termId: "term-1",
+        studentId: { not: "student-1" },
+        reportType: "FULL_TERM",
+        status: { in: ["READY", "PUBLISHED"] },
+        student: { subjectTermResults: { some: { termId: "term-1", classArmId: "arm-1", subjectId: { in: ["subj-math"] } } } },
+      },
+      data: { needsRegeneration: true, staleReason: "A classmate's result changed", staleSince: expect.any(Date) },
+    });
+  });
+
   it("no-ops (does not flag) when no AssessmentComponent exists yet for this term/class group", async () => {
     prisma.assessmentComponent.findMany.mockResolvedValue([]);
 

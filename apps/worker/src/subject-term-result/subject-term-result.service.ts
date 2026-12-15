@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { ClassLevelCategory, EnrollmentStatus, TermReportCardStatus } from "@prisma/client";
+import { ClassLevelCategory, EnrollmentStatus, TermReportCardStatus, TermReportCardType } from "@prisma/client";
 import { findGradeScaleMatch } from "@school/types";
 import { studentInTermWhere } from "../common/student-status-scope";
 import { PrismaService } from "../prisma/prisma.service";
@@ -172,8 +172,10 @@ export class SubjectTermResultService {
     subjectId: string;
     classArmId: string;
     termId: string;
+    reason?: string;
   }): Promise<void> {
     const { studentId, subjectId, classArmId, termId } = params;
+    const staleReason = params.reason ?? "Subject enrollment changed";
 
     const classArm = await this.prisma.classArm.findUniqueOrThrow({
       where: { id: classArmId },
@@ -252,15 +254,24 @@ export class SubjectTermResultService {
     // Inserting/updating this student's row(s) shifts classmates' ranks too
     // — re-rank the whole (subjectId, classArmId) pair for every subject
     // touched, not just this one student.
-    await this.rerank(
-      written.map((w) => w.subjectId),
-      classArmId,
-      termId,
-    );
+    const touchedSubjectIds = written.map((w) => w.subjectId);
+    await this.rerank(touchedSubjectIds, classArmId, termId);
 
     await this.prisma.termReportCard.updateMany({
       where: { studentId, termId, status: { in: [TermReportCardStatus.READY, TermReportCardStatus.PUBLISHED] } },
-      data: { needsRegeneration: true, staleReason: "Subject enrollment changed", staleSince: new Date() },
+      data: { needsRegeneration: true, staleReason, staleSince: new Date() },
+    });
+    // Classmates' full-term cards print this subject's position and the
+    // class's lowest/highest score, which this row can have moved.
+    await this.prisma.termReportCard.updateMany({
+      where: {
+        termId,
+        studentId: { not: studentId },
+        reportType: TermReportCardType.FULL_TERM,
+        status: { in: [TermReportCardStatus.READY, TermReportCardStatus.PUBLISHED] },
+        student: { subjectTermResults: { some: { termId, classArmId, subjectId: { in: touchedSubjectIds } } } },
+      },
+      data: { needsRegeneration: true, staleReason: "A classmate's result changed", staleSince: new Date() },
     });
   }
 

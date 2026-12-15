@@ -7,7 +7,7 @@ function buildPrismaMock() {
   return {
     staffProfile: { findUnique: jest.fn() },
     classArm: { findUniqueOrThrow: jest.fn() },
-    assessmentComponent: { findUniqueOrThrow: jest.fn() },
+    assessmentComponent: { findUniqueOrThrow: jest.fn(), count: jest.fn().mockResolvedValue(1) },
     subject: { findUniqueOrThrow: jest.fn() },
     scoreEntry: { upsert: jest.fn(), findUnique: jest.fn() },
     studentSubjectEnrollment: { findFirst: jest.fn(), findMany: jest.fn() },
@@ -27,6 +27,7 @@ function buildClassSubjectLevelStatusMock() {
 }
 
 const USER: RequestUser = { id: "user-1", roles: ["STAFF"], assignmentTypes: ["SUBJECT_TEACHER"] };
+const ADMIN: RequestUser = { id: "admin-1", roles: ["ADMIN"], assignmentTypes: [] };
 
 function buildDto(overrides: Partial<CreateScoreEntryDto> = {}): CreateScoreEntryDto {
   return {
@@ -44,10 +45,12 @@ describe("ScoreEntryService.enter (PRD §3.6/FR4.2)", () => {
   let staffAssignments: ReturnType<typeof buildStaffAssignmentsMock>;
   let classSubjectTermStatus: ReturnType<typeof buildClassSubjectTermStatusMock>;
   let classSubjectLevelStatus: ReturnType<typeof buildClassSubjectLevelStatusMock>;
+  let recomputeQueue: { add: jest.Mock };
   let service: ScoreEntryService;
 
   beforeEach(() => {
     prisma = buildPrismaMock();
+    recomputeQueue = { add: jest.fn() };
     staffAssignments = buildStaffAssignmentsMock();
     classSubjectTermStatus = buildClassSubjectTermStatusMock();
     classSubjectLevelStatus = buildClassSubjectLevelStatusMock();
@@ -56,6 +59,7 @@ describe("ScoreEntryService.enter (PRD §3.6/FR4.2)", () => {
       staffAssignments as never,
       classSubjectTermStatus as never,
       classSubjectLevelStatus as never,
+      recomputeQueue as never,
     );
     prisma.classArm.findUniqueOrThrow.mockResolvedValue({
       id: "arm-1",
@@ -74,7 +78,53 @@ describe("ScoreEntryService.enter (PRD §3.6/FR4.2)", () => {
     prisma.scoreEntry.findUnique.mockResolvedValue(null);
     // Default: the student is actively enrolled — tests exercising the
     // enrollment gate itself override this.
-    prisma.studentSubjectEnrollment.findFirst.mockResolvedValue({ id: "enrollment-1" });
+    prisma.studentSubjectEnrollment.findFirst.mockResolvedValue({ id: "enrollment-1", subjectId: "subj-1" });
+  });
+
+  describe("after the class group's results are aggregated (every component closed)", () => {
+    beforeEach(() => {
+      prisma.assessmentComponent.count.mockResolvedValue(0);
+      prisma.assessmentComponent.findUniqueOrThrow.mockResolvedValue({
+        id: "comp-1",
+        termId: "term-1",
+        status: AssessmentComponentStatus.CLOSED,
+        maxScore: 60,
+      });
+      prisma.staffProfile.findUnique.mockResolvedValue(null);
+      prisma.scoreEntry.upsert.mockResolvedValue({ id: "score-1" });
+    });
+
+    it("queues a recompute of the enrolled subject (the group, for a child subject) when an override changes a score", async () => {
+      prisma.subject.findUniqueOrThrow.mockResolvedValue({ id: "subj-child", isGroup: false, parentSubjectId: "subj-group" });
+      prisma.studentSubjectEnrollment.findFirst.mockResolvedValue({ id: "enrollment-1", subjectId: "subj-group" });
+
+      await service.enter(buildDto({ subjectId: "subj-child", score: 56 }), ADMIN, true);
+
+      expect(recomputeQueue.add).toHaveBeenCalledWith("recompute", {
+        studentId: "student-1",
+        subjectId: "subj-group",
+        classArmId: "arm-1",
+        termId: "term-1",
+        reason: "Score changed after results were computed",
+      });
+    });
+
+    it("doesn't queue one when the score is unchanged", async () => {
+      prisma.scoreEntry.findUnique.mockResolvedValue({ id: "score-1", score: "56.00" });
+
+      await service.enter(buildDto({ score: 56 }), ADMIN, true);
+
+      expect(recomputeQueue.add).not.toHaveBeenCalled();
+    });
+  });
+
+  it("doesn't queue a recompute while a component is still open (the closing aggregation covers it)", async () => {
+    staffAssignments.findActiveAssignment.mockResolvedValue({ id: "assignment-1", staffId: "staff-1" });
+    prisma.scoreEntry.upsert.mockResolvedValue({ id: "score-1" });
+
+    await service.enter(buildDto(), USER, false);
+
+    expect(recomputeQueue.add).not.toHaveBeenCalled();
   });
 
   it("allows the assigned subject teacher to score while the component is OPEN", async () => {

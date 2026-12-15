@@ -32,6 +32,8 @@ export interface SubjectTermResultRecomputeJob {
   subjectId: string;
   classArmId: string;
   termId: string;
+  // TermReportCard.staleReason for the cards it flags; defaults to "Subject enrollment changed".
+  reason?: string;
 }
 
 export interface ReceiptGenerationJob {

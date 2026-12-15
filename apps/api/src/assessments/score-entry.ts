@@ -1,5 +1,8 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Post, Query, Req, UseGuards } from "@nestjs/common";
-import { AssessmentComponentStatus, AssignmentType, EnrollmentStatus } from "@prisma/client";
+import { InjectQueue } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
+import { AssessmentComponentStatus, AssignmentType, type ClassLevelCategory, EnrollmentStatus } from "@prisma/client";
+import { QUEUE_NAMES, type SubjectTermResultRecomputeJob } from "@school/types";
 import { studentInTermWhere } from "../common/student-status-scope";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -23,6 +26,8 @@ export class ScoreEntryService {
     private readonly staffAssignments: StaffAssignmentService,
     private readonly classSubjectTermStatus: ClassSubjectTermStatusService,
     private readonly classSubjectLevelStatus: ClassSubjectLevelStatusService,
+    @InjectQueue(QUEUE_NAMES.SUBJECT_TERM_RESULT_RECOMPUTE)
+    private readonly recomputeQueue: Queue<SubjectTermResultRecomputeJob>,
   ) {}
 
   /**
@@ -154,7 +159,36 @@ export class ScoreEntryService {
       update: { score: dto.score, classArmId: dto.classArmId, enteredByStaffId, sourceHomeworkId },
     });
 
+    // The worker aggregates SubjectTermResult once, when the class group's
+    // last component closes. A score entered or corrected after that (an
+    // Admin override) never reached the total, so the report kept the old
+    // total, grade, position and the class's lowest/highest score (e.g. an
+    // exam entered a day after closing left the total at the CA sum).
+    // Recompute this student's result for the enrolled subject (the group,
+    // for a child subject), which also re-ranks the arm and flags the cards.
+    if (Number(before?.score ?? NaN) !== dto.score && (await this.resultsAggregated(component.termId, classArm.classLevel.category))) {
+      await this.recomputeQueue.add("recompute", {
+        studentId: dto.studentId,
+        subjectId: enrollment.subjectId,
+        classArmId: dto.classArmId,
+        termId: component.termId,
+        reason: "Score changed after results were computed",
+      });
+    }
+
     return { scoreEntry, before };
+  }
+
+  /** True once every component of the class group's term is CLOSED/PUBLISHED, i.e. the worker has aggregated it. */
+  private async resultsAggregated(termId: string, classLevelCategory: ClassLevelCategory): Promise<boolean> {
+    const open = await this.prisma.assessmentComponent.count({
+      where: {
+        termId,
+        classLevelCategory,
+        status: { notIn: [AssessmentComponentStatus.CLOSED, AssessmentComponentStatus.PUBLISHED] },
+      },
+    });
+    return open === 0;
   }
 
   findAll(

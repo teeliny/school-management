@@ -28,6 +28,7 @@ import { NotificationsModule } from "../notifications/notifications.module";
     SubjectModule,
     NotificationsModule,
     BullModule.registerQueue({ name: QUEUE_NAMES.REPORT_CARD_GENERATION }),
+    BullModule.registerQueue({ name: QUEUE_NAMES.SUBJECT_TERM_RESULT_RECOMPUTE }),
   ],
   controllers: [
     AssessmentComponentController,
