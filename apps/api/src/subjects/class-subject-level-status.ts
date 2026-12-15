@@ -1,4 +1,14 @@
-import { BadRequestException, Controller, Injectable, NotFoundException, Param, Patch, UseGuards } from "@nestjs/common";
+import {
+  BadRequestException,
+  Controller,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Param,
+  Patch,
+  UseGuards,
+  forwardRef,
+} from "@nestjs/common";
 import { ClassLevelCategory, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
@@ -120,9 +130,12 @@ export class ClassSubjectLevelStatusService {
 @UseGuards(JwtAuthGuard, PoliciesGuard)
 export class ClassSubjectLevelStatusController {
   // Wired here rather than in the service: StudentSubjectEnrollmentService
-  // already depends on ClassSubjectLevelStatusService.
+  // already depends on ClassSubjectLevelStatusService. forwardRef because the
+  // two files import each other, so the class is still undefined when this
+  // file's decorator metadata is evaluated.
   constructor(
     private readonly service: ClassSubjectLevelStatusService,
+    @Inject(forwardRef(() => StudentSubjectEnrollmentService))
     private readonly enrollments: StudentSubjectEnrollmentService,
   ) {}
 
