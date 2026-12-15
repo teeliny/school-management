@@ -5,16 +5,23 @@ function buildPrismaMock() {
     term: { findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
     assessmentComponent: { findMany: jest.fn() },
     classArm: { findMany: jest.fn(), findUniqueOrThrow: jest.fn() },
-    studentSubjectEnrollment: { findMany: jest.fn() },
+    studentSubjectEnrollment: { findMany: jest.fn(), findFirst: jest.fn() },
     scoreEntry: { findMany: jest.fn() },
     gradeScale: { findMany: jest.fn() },
     subjectGroupWeight: { findMany: jest.fn() },
-    subjectTermResult: { upsert: jest.fn(), update: jest.fn(), findMany: jest.fn() },
+    subjectTermResult: { upsert: jest.fn(), update: jest.fn(), findMany: jest.fn(), deleteMany: jest.fn() },
     classSubject: { findUnique: jest.fn() },
     classSubjectTermStatus: { findMany: jest.fn() },
     subject: { findUniqueOrThrow: jest.fn() },
     termReportCard: { updateMany: jest.fn() },
   };
+}
+
+/** ACTIVE-enrolment lookups get `rows`; the DROPPED purge lookup gets none. */
+function mockActiveEnrollments(prisma: ReturnType<typeof buildPrismaMock>, rows: unknown[]) {
+  prisma.studentSubjectEnrollment.findMany.mockImplementation((args: { where: { status?: string } }) =>
+    Promise.resolve(args.where.status === "DROPPED" ? [] : rows),
+  );
 }
 
 const TERM = { id: "term-1", academicSessionId: "session-1" };
@@ -45,8 +52,25 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
     prisma.classSubjectTermStatus.findMany.mockResolvedValue([]);
   });
 
+  it("deletes leftover result rows of DROPPED enrolments (a group's children included) before aggregating", async () => {
+    prisma.studentSubjectEnrollment.findMany.mockImplementation((args) =>
+      Promise.resolve(
+        args.where.status === "DROPPED"
+          ? [{ studentId: "student-2", subjectId: "subj-sci", subject: { childSubjects: [{ id: "subj-bio" }] } }]
+          : [],
+      ),
+    );
+    prisma.scoreEntry.findMany.mockResolvedValue([]);
+
+    await service.aggregateForClassCategoryTerm("term-1", "JSS" as never);
+
+    expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({
+      where: { studentId: "student-2", termId: "term-1", subjectId: { in: ["subj-sci", "subj-bio"] } },
+    });
+  });
+
   it("sums a plain (non-group) subject's scores across components and grades the total", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       { studentId: "student-1", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
     ]);
     prisma.scoreEntry.findMany.mockResolvedValue([
@@ -67,7 +91,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
 
   it("writes a null grade when no GradeScale row matches the total", async () => {
     prisma.gradeScale.findMany.mockResolvedValue([]);
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       { studentId: "student-1", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
     ]);
     prisma.scoreEntry.findMany.mockResolvedValue([{ studentId: "student-1", subjectId: "subj-math", score: 65 }]);
@@ -80,7 +104,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
   });
 
   it("rolls up a grouped subject's children into a SubjectGroupWeight-weighted parent total (Basic Science and Technology)", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       {
         studentId: "student-1",
         subjectId: "subj-bst",
@@ -122,7 +146,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
   });
 
   it("excludes a child disabled for this term from the parent's weighted average, renormalizing across the rest", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       { studentId: "student-1", subjectId: "subj-bst", classArmId: "arm-1", subject: { isGroup: true } },
     ]);
     prisma.subjectGroupWeight.findMany.mockResolvedValue([
@@ -167,7 +191,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
   });
 
   it("ranks students within the same (subjectId, classArmId) group by total score, ties sharing a rank", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       { studentId: "student-1", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
       { studentId: "student-2", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
       { studentId: "student-3", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
@@ -196,7 +220,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
   });
 
   it("ranks each (subjectId, classArmId) group independently", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+    mockActiveEnrollments(prisma, [
       { studentId: "student-1", subjectId: "subj-math", classArmId: "arm-1", subject: { isGroup: false } },
       { studentId: "student-1", subjectId: "subj-english", classArmId: "arm-1", subject: { isGroup: false } },
     ]);
@@ -354,7 +378,8 @@ describe("SubjectTermResultService.recomputeForStudentSubjectTerm (opt-in stalen
     service = new SubjectTermResultService(prisma as never);
     prisma.classArm.findUniqueOrThrow.mockResolvedValue({ id: "arm-1", classLevel: { category: "JSS" } });
     prisma.assessmentComponent.findMany.mockResolvedValue([{ id: "ca" }, { id: "exam" }]);
-    prisma.subject.findUniqueOrThrow.mockResolvedValue({ id: "subj-math", isGroup: false });
+    prisma.subject.findUniqueOrThrow.mockResolvedValue({ id: "subj-math", isGroup: false, childSubjects: [] });
+    prisma.studentSubjectEnrollment.findFirst.mockResolvedValue({ status: "ACTIVE" });
     prisma.scoreEntry.findMany.mockResolvedValue([]);
     prisma.gradeScale.findMany.mockResolvedValue(GRADE_SCALES);
     prisma.subjectTermResult.upsert.mockImplementation((args) =>
@@ -397,5 +422,26 @@ describe("SubjectTermResultService.recomputeForStudentSubjectTerm (opt-in stalen
     });
 
     expect(prisma.termReportCard.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("deletes rather than writes the row when the enrolment was dropped before the job ran", async () => {
+    prisma.studentSubjectEnrollment.findFirst.mockResolvedValue({ status: "DROPPED" });
+    prisma.subject.findUniqueOrThrow.mockResolvedValue({ id: "subj-sci", isGroup: true, childSubjects: [{ id: "subj-bio" }] });
+    prisma.subjectTermResult.deleteMany.mockResolvedValue({ count: 2 });
+    prisma.subjectTermResult.findMany.mockResolvedValue([{ id: "other", totalScore: 60 }]);
+
+    await service.recomputeForStudentSubjectTerm({
+      studentId: "student-1",
+      subjectId: "subj-sci",
+      classArmId: "arm-1",
+      termId: "term-1",
+    });
+
+    expect(prisma.subjectTermResult.upsert).not.toHaveBeenCalled();
+    expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({
+      where: { studentId: "student-1", termId: "term-1", subjectId: { in: ["subj-sci", "subj-bio"] } },
+    });
+    // Classmates are re-ranked without the deleted row.
+    expect(prisma.subjectTermResult.update).toHaveBeenCalledWith({ where: { id: "other" }, data: { position: 1 } });
   });
 });
