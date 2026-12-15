@@ -51,7 +51,7 @@ async function snapshot(prisma: PrismaService, termId: string): Promise<Snapshot
 async function main() {
   const logger = new Logger("reaggregate:term");
   const termIdArg = process.argv.find((a) => a.startsWith("--term-id="))?.split("=")[1];
-  const app = await NestFactory.createApplicationContext(ReaggregateTermModule, { logger: ["error", "warn"] });
+  const app = await NestFactory.createApplicationContext(ReaggregateTermModule, { logger: ["error", "warn", "log"] });
   const prisma = app.get(PrismaService);
   const subjectTermResults = app.get(SubjectTermResultService);
 
