@@ -17,11 +17,8 @@ function buildPrismaMock() {
   };
 }
 
-/** ACTIVE-enrolment lookups get `rows`; the DROPPED purge lookup gets none. */
 function mockActiveEnrollments(prisma: ReturnType<typeof buildPrismaMock>, rows: unknown[]) {
-  prisma.studentSubjectEnrollment.findMany.mockImplementation((args: { where: { status?: string } }) =>
-    Promise.resolve(args.where.status === "DROPPED" ? [] : rows),
-  );
+  prisma.studentSubjectEnrollment.findMany.mockResolvedValue(rows);
 }
 
 const TERM = { id: "term-1", academicSessionId: "session-1" };
@@ -46,17 +43,28 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
       Promise.resolve({ id: `${args.create.studentId}:${args.create.subjectId}` }),
     );
     prisma.subjectTermResult.update.mockResolvedValue({});
+    // No leftover rows to purge by default.
+    prisma.subjectTermResult.findMany.mockResolvedValue([]);
     // No disabled children by default — individual tests override this to
     // exercise the reweighting behavior.
     prisma.classSubject.findUnique.mockResolvedValue(null);
     prisma.classSubjectTermStatus.findMany.mockResolvedValue([]);
   });
 
-  it("deletes leftover result rows of DROPPED enrolments (a group's children included) before aggregating", async () => {
-    prisma.studentSubjectEnrollment.findMany.mockImplementation((args) =>
+  it("deletes result rows no ACTIVE enrolment backs (neither the subject nor a child's parent) before aggregating", async () => {
+    prisma.subjectTermResult.findMany.mockResolvedValue([
+      { id: "kept", studentId: "student-1", subjectId: "subj-math", subject: { parentSubjectId: null } },
+      { id: "kept-child", studentId: "student-1", subjectId: "subj-bio", subject: { parentSubjectId: "subj-sci" } },
+      { id: "dropped", studentId: "student-2", subjectId: "subj-math", subject: { parentSubjectId: null } },
+      { id: "removed-child", studentId: "student-2", subjectId: "subj-bio", subject: { parentSubjectId: "subj-sci" } },
+    ]);
+    prisma.studentSubjectEnrollment.findMany.mockImplementation((args: { select?: unknown }) =>
       Promise.resolve(
-        args.where.status === "DROPPED"
-          ? [{ studentId: "student-2", subjectId: "subj-sci", subject: { childSubjects: [{ id: "subj-bio" }] } }]
+        args.select
+          ? [
+              { studentId: "student-1", subjectId: "subj-math" },
+              { studentId: "student-1", subjectId: "subj-sci" },
+            ]
           : [],
       ),
     );
@@ -64,9 +72,7 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
 
     await service.aggregateForClassCategoryTerm("term-1", "JSS" as never);
 
-    expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({
-      where: { studentId: "student-2", termId: "term-1", subjectId: { in: ["subj-sci", "subj-bio"] } },
-    });
+    expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["dropped", "removed-child"] } } });
   });
 
   it("sums a plain (non-group) subject's scores across components and grades the total", async () => {

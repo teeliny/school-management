@@ -62,7 +62,7 @@ export class SubjectTermResultService {
     const classArmIds = classArms.map((a) => a.id);
     if (classArmIds.length === 0) return;
 
-    await this.purgeDroppedResults(termId, classArmIds);
+    await this.purgeOrphanedResults(termId, classArmIds);
 
     const enrollments = await this.prisma.studentSubjectEnrollment.findMany({
       // Anyone who left before completing this term drops out of its
@@ -282,27 +282,35 @@ export class SubjectTermResultService {
   }
 
   /**
-   * Deletes SubjectTermResult rows (a group's children included) for every
-   * DROPPED enrolment in these class arms for the term. drop() deletes them
-   * itself, but drops made before it did, and any recompute that raced one,
-   * left a row behind. The full-term report lists every row for the
-   * student+term, and every classmate's lowest score reads the rows too, so
-   * one leftover 0 reaches the whole class.
+   * Deletes SubjectTermResult rows in these class arms for the term that no
+   * ACTIVE enrollment backs: not for the subject itself, nor (a group's
+   * child) its parent. They come from a dropped enrollment (drops made
+   * before drop() deleted them, or a recompute that raced one) or from a
+   * ClassSubject removed before removal cleaned up. The full-term report
+   * lists every row for the student+term, and every classmate's lowest
+   * score reads them too, so one leftover 0 reaches the whole class.
+   * Student status isn't checked: someone who left keeps ACTIVE enrollments,
+   * so their rows stay.
    */
-  private async purgeDroppedResults(termId: string, classArmIds: string[]): Promise<void> {
-    const dropped = await this.prisma.studentSubjectEnrollment.findMany({
-      where: { classArmId: { in: classArmIds }, termId, status: EnrollmentStatus.DROPPED },
-      select: { studentId: true, subjectId: true, subject: { select: { childSubjects: { select: { id: true } } } } },
+  private async purgeOrphanedResults(termId: string, classArmIds: string[]): Promise<void> {
+    const rows = await this.prisma.subjectTermResult.findMany({
+      where: { termId, classArmId: { in: classArmIds } },
+      select: { id: true, studentId: true, subjectId: true, subject: { select: { parentSubjectId: true } } },
     });
-    for (const row of dropped) {
-      await this.prisma.subjectTermResult.deleteMany({
-        where: {
-          studentId: row.studentId,
-          termId,
-          subjectId: { in: [row.subjectId, ...row.subject.childSubjects.map((c) => c.id)] },
-        },
-      });
-    }
+    if (rows.length === 0) return;
+    const active = await this.prisma.studentSubjectEnrollment.findMany({
+      where: { termId, status: EnrollmentStatus.ACTIVE, studentId: { in: [...new Set(rows.map((r) => r.studentId))] } },
+      select: { studentId: true, subjectId: true },
+    });
+    const backed = new Set(active.map((e) => `${e.studentId}:${e.subjectId}`));
+    const orphanIds = rows
+      .filter(
+        (r) =>
+          !backed.has(`${r.studentId}:${r.subjectId}`) &&
+          !(r.subject.parentSubjectId && backed.has(`${r.studentId}:${r.subject.parentSubjectId}`)),
+      )
+      .map((r) => r.id);
+    if (orphanIds.length > 0) await this.prisma.subjectTermResult.deleteMany({ where: { id: { in: orphanIds } } });
   }
 
   /**

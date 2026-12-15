@@ -11,7 +11,7 @@ function buildPrismaMock() {
     classSubjectLevelStatus: { findUnique: jest.fn() },
     studentDepartment: { findUnique: jest.fn() },
     studentProfile: { findMany: jest.fn(), findUnique: jest.fn() },
-    studentSubjectEnrollment: { upsert: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
+    studentSubjectEnrollment: { upsert: jest.fn(), findMany: jest.fn(), findUnique: jest.fn(), update: jest.fn(), deleteMany: jest.fn() },
     studentSubjectExemption: {
       findMany: jest.fn().mockResolvedValue([]),
       upsert: jest.fn(),
@@ -785,5 +785,60 @@ describe("StudentSubjectEnrollmentService.drop / restore (per-student compulsory
       ["enr-2", false],
       ["enr-3", false],
     ]);
+  });
+});
+
+describe("StudentSubjectEnrollmentService.withdrawClassSubject (ClassSubject removed / disabled for a level)", () => {
+  let prisma: ReturnType<typeof buildPrismaMock>;
+  let service: StudentSubjectEnrollmentService;
+
+  beforeEach(() => {
+    prisma = buildPrismaMock();
+    service = new StudentSubjectEnrollmentService(
+      prisma as never,
+      buildClassSubjectTermStatusMock() as never,
+      buildClassSubjectLevelStatusMock() as never,
+      buildRecomputeQueueMock() as never,
+    );
+    prisma.termReportCard.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it("removes the current term's enrollments and results (a group's children included) for one class level, and flags the cards", async () => {
+    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([
+      { id: "enr-1", studentId: "student-1", termId: "term-1", subject: { childSubjects: [{ id: "child-1" }] } },
+      { id: "enr-2", studentId: "student-2", termId: "term-1", subject: { childSubjects: [{ id: "child-1" }] } },
+    ]);
+
+    const result = await service.withdrawClassSubject({
+      subjectId: "subj-qr",
+      classLevelCategory: "NURSERY" as never,
+      classLevelId: "level-n2",
+    });
+
+    expect(prisma.studentSubjectEnrollment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { subjectId: "subj-qr", term: { isCurrent: true }, classArm: { classLevel: { id: "level-n2" } } },
+      }),
+    );
+    expect(prisma.studentSubjectEnrollment.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["enr-1", "enr-2"] } } });
+    expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({
+      where: { studentId: "student-1", termId: "term-1", subjectId: { in: ["subj-qr", "child-1"] } },
+    });
+    expect(prisma.termReportCard.updateMany).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ enrollmentsRemoved: 2, reportCardsFlagged: 2 });
+  });
+
+  it("covers the whole category when no class level is given", async () => {
+    prisma.studentSubjectEnrollment.findMany.mockResolvedValue([]);
+
+    const result = await service.withdrawClassSubject({ subjectId: "subj-qr", classLevelCategory: "NURSERY" as never });
+
+    expect(prisma.studentSubjectEnrollment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { subjectId: "subj-qr", term: { isCurrent: true }, classArm: { classLevel: { category: "NURSERY" } } },
+      }),
+    );
+    expect(prisma.studentSubjectEnrollment.deleteMany).not.toHaveBeenCalled();
+    expect(result).toEqual({ enrollmentsRemoved: 0, reportCardsFlagged: 0 });
   });
 });

@@ -182,7 +182,12 @@ export class ClassSubjectService {
     return classSubject;
   }
 
-  remove(id: string) {
+  async remove(id: string) {
+    const classSubject = await this.prisma.classSubject.findUniqueOrThrow({ where: { id } });
+    await this.studentSubjectEnrollments.withdrawClassSubject({
+      subjectId: classSubject.subjectId,
+      classLevelCategory: classSubject.classLevelCategory,
+    });
     return this.prisma.classSubject.delete({ where: { id } });
   }
 

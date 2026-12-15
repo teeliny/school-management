@@ -559,6 +559,54 @@ export class StudentSubjectEnrollmentService {
   }
 
   /**
+   * A ClassSubject was deleted, or disabled for one ClassLevel: the subject
+   * no longer applies to those students. Deletes their current-term
+   * enrollments and the matching SubjectTermResult rows (a group's children
+   * included), and flags their report cards for regeneration. Without this
+   * the rows outlived the assignment, and the full-term report (which lists
+   * every SubjectTermResult for the student+term) kept printing the subject
+   * at 0. Earlier terms are left as they were reported.
+   */
+  async withdrawClassSubject(params: {
+    subjectId: string;
+    classLevelCategory: ClassLevelCategory;
+    classLevelId?: string;
+  }): Promise<{ enrollmentsRemoved: number; reportCardsFlagged: number }> {
+    const enrollments = await this.prisma.studentSubjectEnrollment.findMany({
+      where: {
+        subjectId: params.subjectId,
+        term: { isCurrent: true },
+        classArm: {
+          classLevel: params.classLevelId ? { id: params.classLevelId } : { category: params.classLevelCategory },
+        },
+      },
+      select: { id: true, studentId: true, termId: true, subject: { select: { childSubjects: { select: { id: true } } } } },
+    });
+    if (enrollments.length === 0) return { enrollmentsRemoved: 0, reportCardsFlagged: 0 };
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.studentSubjectEnrollment.deleteMany({ where: { id: { in: enrollments.map((e) => e.id) } } });
+      let reportCardsFlagged = 0;
+      for (const enrollment of enrollments) {
+        await tx.subjectTermResult.deleteMany({
+          where: {
+            studentId: enrollment.studentId,
+            termId: enrollment.termId,
+            subjectId: { in: [params.subjectId, ...enrollment.subject.childSubjects.map((c) => c.id)] },
+          },
+        });
+        reportCardsFlagged += await this.flagReportCardsForRegeneration(
+          tx,
+          enrollment.studentId,
+          enrollment.termId,
+          "Subject removed from class",
+        );
+      }
+      return { enrollmentsRemoved: enrollments.length, reportCardsFlagged };
+    });
+  }
+
+  /**
    * Same flag SubjectTermResultService.recomputeForStudentSubjectTerm sets
    * (worker) — flagged, not silently regenerated, so an Admin decides when
    * to reissue a report a parent may already have seen.

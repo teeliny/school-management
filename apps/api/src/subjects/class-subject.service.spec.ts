@@ -6,8 +6,10 @@ function buildPrismaMock() {
     classSubject: {
       create: jest.fn().mockResolvedValue({ id: "cs-1" }),
       update: jest.fn().mockResolvedValue({ id: "cs-1" }),
+      delete: jest.fn().mockResolvedValue({ id: "cs-1" }),
       findUniqueOrThrow: jest.fn().mockResolvedValue({
         id: "cs-1",
+        subjectId: "subj-1",
         classLevelCategory: "JSS",
         periodsPerWeek: 3,
         concurrencyGroupId: null,
@@ -21,7 +23,10 @@ function buildPrismaMock() {
 }
 
 function buildStudentSubjectEnrollmentsMock() {
-  return { syncEnrollmentsForClassSubject: jest.fn().mockResolvedValue(undefined) };
+  return {
+    syncEnrollmentsForClassSubject: jest.fn().mockResolvedValue(undefined),
+    withdrawClassSubject: jest.fn().mockResolvedValue({ enrollmentsRemoved: 0, reportCardsFlagged: 0 }),
+  };
 }
 
 describe("ClassSubjectService.create", () => {
@@ -126,5 +131,18 @@ describe("ClassSubjectService.update", () => {
     await service.update("cs-1", {} as never);
 
     expect(studentSubjectEnrollments.syncEnrollmentsForClassSubject).toHaveBeenCalledWith("cs-1");
+  });
+});
+
+describe("ClassSubjectService.remove", () => {
+  it("withdraws the subject from the category's students before deleting the assignment", async () => {
+    const prisma = buildPrismaMock();
+    const studentSubjectEnrollments = buildStudentSubjectEnrollmentsMock();
+    const service = new ClassSubjectService(prisma as never, studentSubjectEnrollments as never);
+
+    await service.remove("cs-1");
+
+    expect(studentSubjectEnrollments.withdrawClassSubject).toHaveBeenCalledWith({ subjectId: "subj-1", classLevelCategory: "JSS" });
+    expect(prisma.classSubject.delete).toHaveBeenCalledWith({ where: { id: "cs-1" } });
   });
 });

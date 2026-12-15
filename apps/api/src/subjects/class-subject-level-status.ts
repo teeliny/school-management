@@ -7,6 +7,7 @@ import { CheckPolicies } from "../casl/check-policies.decorator";
 import { CurrentUser } from "../auth/current-user.decorator";
 import type { RequestUser } from "../auth/jwt.strategy";
 import { Audited } from "../audit/audited.decorator";
+import { StudentSubjectEnrollmentService } from "./student-subject-enrollment";
 
 type Tx = Prisma.TransactionClient | PrismaService;
 
@@ -62,6 +63,10 @@ export class ClassSubjectLevelStatusService {
     });
   }
 
+  findClassSubject(classSubjectId: string) {
+    return this.prisma.classSubject.findUniqueOrThrow({ where: { id: classSubjectId } });
+  }
+
   findForClassSubject(classSubjectId: string) {
     return this.prisma.classSubjectLevelStatus.findMany({
       where: { classSubjectId },
@@ -114,19 +119,34 @@ export class ClassSubjectLevelStatusService {
 @Controller("class-subjects/:id/levels/:classLevelId")
 @UseGuards(JwtAuthGuard, PoliciesGuard)
 export class ClassSubjectLevelStatusController {
-  constructor(private readonly service: ClassSubjectLevelStatusService) {}
+  // Wired here rather than in the service: StudentSubjectEnrollmentService
+  // already depends on ClassSubjectLevelStatusService.
+  constructor(
+    private readonly service: ClassSubjectLevelStatusService,
+    private readonly enrollments: StudentSubjectEnrollmentService,
+  ) {}
 
   @Patch("disable")
   @CheckPolicies((ability) => ability.can("manage", "ClassSubject"))
   @Audited("ClassSubjectLevelStatus")
-  disable(@Param("id") id: string, @Param("classLevelId") classLevelId: string, @CurrentUser() user: RequestUser) {
-    return this.service.setStatus({ classSubjectId: id, classLevelId }, false, user.id);
+  async disable(@Param("id") id: string, @Param("classLevelId") classLevelId: string, @CurrentUser() user: RequestUser) {
+    const status = await this.service.setStatus({ classSubjectId: id, classLevelId }, false, user.id);
+    const classSubject = await this.service.findClassSubject(id);
+    await this.enrollments.withdrawClassSubject({
+      subjectId: classSubject.subjectId,
+      classLevelCategory: classSubject.classLevelCategory,
+      classLevelId,
+    });
+    return status;
   }
 
   @Patch("enable")
   @CheckPolicies((ability) => ability.can("manage", "ClassSubject"))
   @Audited("ClassSubjectLevelStatus")
-  enable(@Param("id") id: string, @Param("classLevelId") classLevelId: string, @CurrentUser() user: RequestUser) {
-    return this.service.setStatus({ classSubjectId: id, classLevelId }, true, user.id);
+  async enable(@Param("id") id: string, @Param("classLevelId") classLevelId: string, @CurrentUser() user: RequestUser) {
+    const status = await this.service.setStatus({ classSubjectId: id, classLevelId }, true, user.id);
+    // Re-adds a COMPULSORY subject for the level's students (no-op otherwise).
+    await this.enrollments.syncEnrollmentsForClassSubject(id);
+    return status;
   }
 }
