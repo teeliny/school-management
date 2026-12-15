@@ -22,6 +22,7 @@ import {
   SubjectType,
   StudentStatus,
   TermReportCardStatus,
+  TermReportCardType,
 } from "@prisma/client";
 import { QUEUE_NAMES, type SubjectTermResultRecomputeJob } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
@@ -97,6 +98,8 @@ export class StudentSubjectEnrollmentService {
     // a no-op rather than guessing which term applies.
     const term = await tx.term.findFirst({ where: { academicSessionId: classArm.academicSessionId, isCurrent: true } });
     if (!term) return;
+
+    await this.moveTermResultsToClassArm(tx, params.studentId, term.id, classArm);
 
     const classSubjects = await tx.classSubject.findMany({
       where: { classLevelCategory: classArm.classLevel.category },
@@ -203,6 +206,59 @@ export class StudentSubjectEnrollmentService {
         },
       });
     }
+  }
+
+  /**
+   * A class change moves the student's enrollments to the new arm (the
+   * upsert below, and the leftovers pass), but a SubjectTermResult row keeps
+   * the arm it was computed for, and the old arm's report cards count it in
+   * that subject's lowest/highest score. A row left in another class group
+   * is deleted: that group's assessment components never apply to the new
+   * class, and if the new group has none (Reception) nothing would ever
+   * overwrite it, so a student with no scores showed as a 0 among his old
+   * classmates. A row from another arm of the same group still holds valid
+   * scores, so it follows the student, with its position cleared until the
+   * next aggregation re-ranks it. Report cards are flagged on both sides.
+   */
+  private async moveTermResultsToClassArm(
+    tx: Tx,
+    studentId: string,
+    termId: string,
+    classArm: { id: string; classLevel: { category: ClassLevelCategory } },
+  ): Promise<void> {
+    const stale = await tx.subjectTermResult.findMany({
+      where: { studentId, termId, classArmId: { not: classArm.id } },
+      select: { id: true, subjectId: true, classArmId: true, classArm: { select: { classLevel: { select: { category: true } } } } },
+    });
+    if (stale.length === 0) return;
+
+    const otherGroup = stale.filter((r) => r.classArm.classLevel.category !== classArm.classLevel.category);
+    const sameGroup = stale.filter((r) => r.classArm.classLevel.category === classArm.classLevel.category);
+    if (otherGroup.length > 0) {
+      await tx.subjectTermResult.deleteMany({ where: { id: { in: otherGroup.map((r) => r.id) } } });
+    }
+    if (sameGroup.length > 0) {
+      await tx.subjectTermResult.updateMany({
+        where: { id: { in: sameGroup.map((r) => r.id) } },
+        data: { classArmId: classArm.id, position: null },
+      });
+    }
+
+    await this.flagReportCardsForRegeneration(tx, studentId, termId, "Student changed class");
+    // Former classmates' lowest/highest scores (and positions) included this student.
+    await tx.termReportCard.updateMany({
+      where: {
+        termId,
+        reportType: TermReportCardType.FULL_TERM,
+        status: { in: [TermReportCardStatus.READY, TermReportCardStatus.PUBLISHED] },
+        student: {
+          subjectTermResults: {
+            some: { termId, OR: stale.map((r) => ({ subjectId: r.subjectId, classArmId: r.classArmId })) },
+          },
+        },
+      },
+      data: { needsRegeneration: true, staleReason: "A classmate changed class", staleSince: new Date() },
+    });
   }
 
   /**

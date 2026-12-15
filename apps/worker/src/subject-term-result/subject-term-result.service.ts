@@ -286,7 +286,10 @@ export class SubjectTermResultService {
    * ACTIVE enrollment backs: not for the subject itself, nor (a group's
    * child) its parent. They come from a dropped enrollment (drops made
    * before drop() deleted them, or a recompute that raced one) or from a
-   * ClassSubject removed before removal cleaned up. The full-term report
+   * ClassSubject removed before removal cleaned up. An enrollment in an arm
+   * outside this class group doesn't count either: the student moved to
+   * another group, and if that group has no components (Reception) nothing
+   * would ever overwrite the row. The full-term report
    * lists every row for the student+term, and every classmate's lowest
    * score reads them too, so one leftover 0 reaches the whole class.
    * Student status isn't checked: someone who left keeps ACTIVE enrollments,
@@ -299,7 +302,12 @@ export class SubjectTermResultService {
     });
     if (rows.length === 0) return;
     const active = await this.prisma.studentSubjectEnrollment.findMany({
-      where: { termId, status: EnrollmentStatus.ACTIVE, studentId: { in: [...new Set(rows.map((r) => r.studentId))] } },
+      where: {
+        termId,
+        status: EnrollmentStatus.ACTIVE,
+        classArmId: { in: classArmIds },
+        studentId: { in: [...new Set(rows.map((r) => r.studentId))] },
+      },
       select: { studentId: true, subjectId: true },
     });
     const backed = new Set(active.map((e) => `${e.studentId}:${e.subjectId}`));

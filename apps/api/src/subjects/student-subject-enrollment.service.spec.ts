@@ -39,7 +39,8 @@ function buildTxMock() {
     classSubjectLevelStatus: { findUnique: jest.fn() },
     studentSubjectEnrollment: { upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
     studentSubjectExemption: { findMany: jest.fn().mockResolvedValue([]) },
-    subjectTermResult: { deleteMany: jest.fn() },
+    subjectTermResult: { deleteMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+    termReportCard: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
 }
 
@@ -79,6 +80,36 @@ describe("StudentSubjectEnrollmentService.syncCompulsoryEnrollmentsOnClassAssign
     tx.term.findFirst.mockResolvedValue(TERM);
     tx.classSubjectTermStatus.findUnique.mockResolvedValue(null);
     tx.classSubjectLevelStatus.findUnique.mockResolvedValue(null);
+  });
+
+  it("deletes current-term results left in another class group, and moves ones from another arm of the same group", async () => {
+    tx.classSubject.findMany.mockResolvedValue([]);
+    tx.subjectTermResult.findMany.mockResolvedValue([
+      { id: "r-nursery", subjectId: "subj-lit", classArmId: "arm-n1", classArm: { classLevel: { category: "NURSERY" } } },
+      { id: "r-jss-b", subjectId: "subj-math", classArmId: "arm-2", classArm: { classLevel: { category: "JSS" } } },
+    ]);
+
+    await service.syncCompulsoryEnrollmentsOnClassAssignment(tx as never, { studentId: "student-1", classArmId: "arm-1" });
+
+    expect(tx.subjectTermResult.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { studentId: "student-1", termId: "term-1", classArmId: { not: "arm-1" } } }),
+    );
+    expect(tx.subjectTermResult.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["r-nursery"] } } });
+    expect(tx.subjectTermResult.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["r-jss-b"] } },
+      data: { classArmId: "arm-1", position: null },
+    });
+    // The student's own cards, then the former classmates' full-term cards.
+    expect(tx.termReportCard.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves results alone when none sit in another arm", async () => {
+    tx.classSubject.findMany.mockResolvedValue([]);
+
+    await service.syncCompulsoryEnrollmentsOnClassAssignment(tx as never, { studentId: "student-1", classArmId: "arm-1" });
+
+    expect(tx.subjectTermResult.deleteMany).not.toHaveBeenCalled();
+    expect(tx.termReportCard.updateMany).not.toHaveBeenCalled();
   });
 
   it("auto-enrolls a COMPULSORY subject and skips a GENERAL one", async () => {

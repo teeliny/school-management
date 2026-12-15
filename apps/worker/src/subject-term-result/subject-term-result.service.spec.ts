@@ -73,6 +73,10 @@ describe("SubjectTermResultService.aggregateForClassCategoryTerm (PRD §3.6/FR4.
     await service.aggregateForClassCategoryTerm("term-1", "JSS" as never);
 
     expect(prisma.subjectTermResult.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["dropped", "removed-child"] } } });
+    // Only enrolments in this class group's arms count as backing a row.
+    expect(prisma.studentSubjectEnrollment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ classArmId: { in: ["arm-1"] }, status: "ACTIVE" }) }),
+    );
   });
 
   it("sums a plain (non-group) subject's scores across components and grades the total", async () => {
