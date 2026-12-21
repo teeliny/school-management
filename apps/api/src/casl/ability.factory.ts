@@ -63,6 +63,16 @@ export type Subject =
   // subject teacher's own write access and every parent/student/class-
   // teacher read is row-level, checked in HomeworkService, not here.
   | "Homework"
+  // PRD §3.12/§6.10. "manage BlogPost" = the Admin stage: final approval,
+  // publishing, editing/archiving live posts, and seeing every post.
+  // Everything participation-based (editors, writers, Principal/
+  // Headteacher/Vice Principal approval, managing the editorial team) is
+  // checked in BlogAccessService against fresh rows, not here, so a revoked
+  // assignment takes effect immediately rather than at token refresh.
+  | "BlogPost"
+  // No branch grants this: only SUPER_ADMIN's "manage all" reaches it (same
+  // trick as AuditLog). Publishing a post without the approval stages.
+  | "BlogPostBypass"
   // No branch below grants this explicitly — only reachable via
   // SUPER_ADMIN's "manage all" above, same as SchoolProfile. Backs the
   // AuditLogController read endpoint (audit/audit-log.ts).
@@ -120,6 +130,9 @@ export class AbilityFactory {
       // they read their section's homework (service-scoped) but don't
       // manage it.
       can("manage", "Homework");
+
+      // PRD §6.10 FR10.6/FR10.10: the blog's final approval stage.
+      can("manage", "BlogPost");
 
       // PRD §3.6/§5: Admin/Super-Admin configures the skills list and report
       // windows, and can rate skills / write any comment as override outside

@@ -10,6 +10,9 @@ import { SetMetadata } from "@nestjs/common";
 export type AuditModelKey =
   | "scoreEntry"
   | "homework"
+  | "blogEditorAssignment"
+  | "blogCommission"
+  | "blogPost"
   | "feeStructure"
   | "payment"
   | "discountRequest"
