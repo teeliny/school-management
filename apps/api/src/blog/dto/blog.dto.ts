@@ -95,8 +95,9 @@ export class UpdateBlogPostDto {
   @MaxLength(500)
   excerpt?: string | null;
 
-  // The rich-text editor's JSON document. Only checked for shape here; the
-  // allowlisted-node schema from @school/types replaces this in Phase 9 step 3.
+  // The rich-text editor's JSON document. Only "is an object" here; the
+  // service validates it against @school/types' blogBodySchema (FR10.13)
+  // and stores the parsed result.
   @IsOptional()
   @IsObject()
   body?: Record<string, unknown> | null;

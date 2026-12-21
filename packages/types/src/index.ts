@@ -20,3 +20,4 @@ export * from "./assessment-progress";
 // CATEGORIES import. apps/api/apps/worker (the only real consumers) import
 // gateway symbols from "@school/types/payment-gateways" instead.
 export * from "./report-comment-suggestions";
+export * from "./blog-content";

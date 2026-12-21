@@ -15,6 +15,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { BlogCommissionStatus, BlogPostEventAction, BlogPostStage, Prisma } from "@prisma/client";
+import { blogBodyImageIds, parseBlogBody } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../casl/policies.guard";
@@ -143,7 +144,7 @@ export class BlogPostService {
         editedPublished = mode.mode === "editPublished";
         if (dto.title !== undefined) data.title = dto.title;
         if (dto.excerpt !== undefined) data.excerpt = dto.excerpt;
-        if (dto.body !== undefined) data.body = dto.body === null ? Prisma.DbNull : (dto.body as Prisma.InputJsonObject);
+        if (dto.body !== undefined) data.body = dto.body === null ? Prisma.DbNull : await this.cleanBody(tx, id, dto.body);
       }
 
       const updated = await tx.blogPost.update({ where: { id }, data });
@@ -330,6 +331,22 @@ export class BlogPostService {
   private async lockPost(tx: Prisma.TransactionClient, id: string) {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM blog_posts WHERE id = ${id} FOR UPDATE`;
     if (rows.length === 0) throw new NotFoundException("Blog post not found");
+  }
+
+  /**
+   * FR10.13: only the shared allowlist is stored — the *parsed* document, so
+   * unknown attributes never reach the database — and every image must be a
+   * BlogMedia row uploaded to this same post (FR10.14).
+   */
+  private async cleanBody(tx: Prisma.TransactionClient, postId: string, raw: unknown): Promise<Prisma.InputJsonObject> {
+    const parsed = parseBlogBody(raw);
+    if (!parsed.ok) throw new BadRequestException(parsed.error);
+    const mediaIds = [...new Set(blogBodyImageIds(parsed.body))];
+    if (mediaIds.length > 0) {
+      const found = await tx.blogMedia.count({ where: { postId, id: { in: mediaIds } } });
+      if (found !== mediaIds.length) throw new BadRequestException("Images must be uploaded to this post first");
+    }
+    return parsed.body as unknown as Prisma.InputJsonObject;
   }
 
   private assertPublishable(post: { title: string; body: Prisma.JsonValue | null }) {
