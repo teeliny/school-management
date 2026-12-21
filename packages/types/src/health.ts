@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Shared shape for every service's /health endpoint (api, worker).
- * BUILD_PLAN.md §11.1 / ARCHITECTURE.md §13: checks each live dependency
+ * BUILD_PLAN.md §12.1 / ARCHITECTURE.md §13: checks each live dependency
  * (DB, Redis, Resend, the active payment gateway) rather than the Phase 0
  * bare-uptime stub. "skipped" covers the two legitimate non-error states —
  * RESEND_API_KEY unset, or no PaymentGatewayConfig row marked isActive yet.

@@ -200,11 +200,39 @@ Verified against the real local Postgres instance (not just unit tests): generat
 
 ---
 
-## 11. Cross-Cutting Work (Not Owned by One Phase)
+## 11. Phase 9 — Public Blog
+
+*(not part of the original PRD §9 sequence — added 2026-12-21; see PRD §3.12 for the data model, §5 footnote 9 for permissions and §6.10 FR10.1–FR10.17 for the workflow.)*
+
+**Depends on:** Phase 1 (auth, CASL), Phase 2 (`StaffAssignment` for Principal/Headteacher, `StudentProfile.status`), Phase 6 (notification templates, `@Audited`), and the existing `StorageAdapter`. Nothing in Phases 7–8 is needed. The public site already exists (`apps/web/src/app/(public)/`, `sitemap.ts`, `robots.ts`); this phase adds `/blog` to it.
+
+**Build in this order:**
+
+1. **Schema + migration.** `BlogEditorAssignment`, `BlogCommission`, `BlogCommissionWriter`, `BlogPost`, `BlogPostRevision`, `BlogPostEvent`, `BlogReviewComment`, `BlogMedia`, plus the `BlogPostStage`/`BlogCommissionStatus`/`BlogPostEventAction` enums. `BlogEditorAssignment` has no `sessionId` (the team carries over between sessions, PRD FR10.1). Hand-add the partial unique index for one active editor row per user (`WHERE "isActive" = true`) to the generated SQL (CLAUDE.md's "at most one active row per key" precedent). The 3-editor cap is a count check inside the assigning transaction (a partial index can't count); take a transaction-scoped advisory lock (`pg_advisory_xact_lock`) first so two simultaneous assignments can't both pass.
+2. **API module `apps/api/src/blog/`**, following the one-file-per-resource convention: `blog-editorial-team.ts`, `blog-commission.ts`, `blog-post.ts` (authoring + workflow), `blog-public.ts` (unauthenticated reads, like `public-inquiries`).
+   - All stage changes go through **one** `transition(postId, action, actor, note?)` method backed by a single table of allowed `fromStage → toStage` pairs per action. Don't scatter stage writes across endpoints. Each transition writes the `BlogPostEvent`, takes a `BlogPostRevision` where PRD §3.12 says to, and enqueues notifications in the same transaction.
+   - Self-approval and eligibility rules (writer can't approve at any stage; signing editor can't also approve as Principal; lead editor can't be a writer; the Principal stage accepts `PRINCIPAL`/`HEADTEACHER`/`VICE_PRINCIPAL` assignments, while assigning the editorial team accepts only `PRINCIPAL`/`HEADTEACHER`; writer edits only while the window is open and the student is ACTIVE; no content edits from sign-off onward) live in the service, because they depend on the post's participants and current state, not just on role.
+   - CASL (`AbilityFactory`): add `BlogPost`, `BlogCommission`, `BlogEditorAssignment` subjects, with conditions for participation-scoped reads. No new `UserRole` values.
+   - Add `StoredImageUrlInterceptor` (or a blog-specific equivalent) so in-app responses carry signed URLs for draft media.
+3. **Rich-text content.** Tiptap in the web app. Put the allowed node/mark list (PRD FR10.13) and a Zod schema for the document in `packages/types`, so the API rejects anything outside it on write and the web renders with the same list. Server-side rendering of published posts uses that same extension list (e.g. `@tiptap/html`'s `generateHTML`), never `dangerouslySetInnerHTML` on stored HTML. `packages/types` ships in the web bundle, so no regex lookbehind (CLAUDE.md).
+4. **Media.** Upload endpoint → `BlogMedia` row + storage key (JPEG/PNG/WebP, ≤ 5 MB). A public web route (e.g. `/blog-media/[id]`, modelled on `/school-logo`) streams the bytes **only** if the media's post is published and not archived; otherwise 404. In-app previews use per-request signed URLs.
+5. **Worker.** A delayed job per scheduled post (`SCHEDULED → PUBLISHED` at `publishAt`; rescheduling or bypass-publishing removes or replaces it), and a repeatable `blog-reminder-sweep` for `BLOG_WINDOW_CLOSING` (24 h before a deadline) and `BLOG_STAGE_REMINDER` (3 days at one review stage, configurable). Add both queues to the queue list in §12.1 when observability work happens.
+6. **Revalidation.** A secret-protected route handler in the web app (e.g. `POST /api/revalidate`) that revalidates `/blog`, `/blog/[slug]`, the sitemap and the RSS feed. The API and the worker call it on publish, edit after publish, archive, and scheduled publish. New env var `BLOG_REVALIDATE_SECRET`, in both the root `.env.example` and `apps/web`'s env. This is what makes posts go live without a redeploy, which matters because Vercel deploys need a manual promote.
+7. **Notification templates** for the nine `BLOG_*` keys in FR10.16, added to the default template list in `packages/types/src/notifications.ts` **and** seeded for existing deployments by a data migration, the same way `HOMEWORK_*` was (`prisma/migrations/20260929120100_seed_homework_notification_templates`).
+8. **In-app UI** (atomic layout per CLAUDE.md): a "Blog" sidebar entry shown only to participants; an editorial-team page (Principal/Headteacher/Super-Admin); a commissions list and form (editors); a post editor (writers/editors); a review screen with a stage-tracker molecule, the event timeline, review comments and the action buttons each viewer is allowed (FR10.15); and Principal and Admin queues ("waiting for you").
+9. **Public pages** in `(public)`: `blog/page.tsx` (list), `blog/[slug]/page.tsx` (post, `generateMetadata` with the cover as Open Graph image), `blog/rss.xml/route.ts`, a "Blog" link in the public layout's navigation, and `sitemap.ts` extended to fetch published slugs. Bylines come from `bylineSnapshot` only (student = first name + class level, FR10.11).
+
+**Tests that must exist** (unit, per transition, including the negative cases): a 4th editor is refused; a writer can't edit after the deadline or after submission; a student who leaves ACTIVE loses access; nobody can approve their own post; a Vice Principal can approve at the Principal stage but can't assign editors; the editorial team is unchanged after a new session is set current; no endpoint can change content from `AWAITING_PRINCIPAL` onward; changes requested after sign-off restart at `IN_EDITORIAL_REVIEW`; the Super-Admin bypass works from every stage and is recorded; the public endpoints never return non-published posts or their media; the body schema rejects script/iframe/raw-HTML nodes.
+
+**Done when:** in a running stack, a Principal assigns two editors; an editor commissions a student and a teacher with a 2-day window; the student writes and submits; the editor requests one round of changes, then signs off with photo consent; the Principal approves; an Admin schedules it for a few minutes later; the post appears on `/blog` at that time **with no redeploy**, with a "First name, Class" byline, in the sitemap and RSS feed. Every participant saw each stage and the timeline along the way, and a student who wasn't involved saw nothing. Separately, a Super-Admin publishes a fresh draft directly and the timeline shows the bypass, and a draft's image URL returns 404 on the public site. `pnpm typecheck`, `pnpm lint` and `pnpm test` pass for `api`, `worker` and `web`.
+
+---
+
+## 12. Cross-Cutting Work (Not Owned by One Phase)
 
 All three items below were written at Phase 0 as forward-looking commitments to revisit "as each phase introduces a new failure surface." With Phases 1–7 now functionally complete, none of the three has actually been revisited since Phase 0 — each still reflects the original bare-minimum scaffolding. This is real, not aspirational, debt at this point (every phase that was supposed to trigger a follow-up has now passed), so this section is rewritten below as current-state-plus-plan rather than a forward promise.
 
-### 11.1 Observability
+### 12.1 Observability
 
 **Status: still exactly the Phase 0 baseline.** Both `apps/api/src/health/health.controller.ts` and `apps/worker/src/health/health.controller.ts` are unchanged from their original stub — each still literally comments "Phase 0: no dependency checks yet" / "Phase 0: no BullMQ queues exist yet" and returns a bare `{ status: "ok" }`, despite Postgres, Redis, Resend, BullMQ queues, and the payment gateway all having been live dependencies since Phases 1–5. No structured logging (pino or otherwise — API/worker both run on Nest's default logger) and no error tracking (no Sentry or equivalent dependency anywhere in the repo) have been added, so ARCHITECTURE §13's structured-logging and error-tracking items are both still undone, not just unconfigured.
 
@@ -214,7 +242,7 @@ All three items below were written at Phase 0 as forward-looking commitments to 
 2. Add BullMQ queue-depth/age metrics per queue (`scheduling-solve-dispatch`, `scheduling-timeout-sweep`, `payment-reconciliation`, `email-dispatch`, `report-card-generation`, `assessment-schedule-sweep`, `invoice-overdue-sweep`) and the `Payment.status = PENDING_APPROVAL` count metric called out in ARCHITECTURE §13 — none of this exists yet.
 3. Pick and wire a structured logger (pino, per ARCHITECTURE §13) with per-request correlation IDs, and an error tracker (Sentry or equivalent) — currently zero visibility into production errors beyond whatever's in stdout.
 
-### 11.2 Security hardening passes
+### 12.2 Security hardening passes
 
 **Status: neither of the two planned passes has happened.** No pass ran after Phase 2, and none has run since (this repo is not yet live, so the pre-launch pass is still pending too — but the gap is larger than "not yet due," since concrete pieces the *first* pass was supposed to cover are simply missing from the code):
 
@@ -224,7 +252,7 @@ All three items below were written at Phase 0 as forward-looking commitments to 
 
 **Plan**: run the originally-scoped "after Phase 2" pass now (it's overdue, not skippable) — add `@nestjs/throttler` to auth/invitation-accept endpoints, and add a real permission-boundary e2e suite (one test file per role, hitting actual controllers, across every module built so far: identity, academic-structure, assessments, fees, exam-scheduling). Fold in the AI-scheduling verification gap noted in §9 above (a timeout-sweep test, a realistic end-to-end SSS1–3 solve test) while this pass is open, since it's the same class of "add real test coverage" work. Run the pre-launch pass (secret-rotation drill, dependency audit) once a go-live date is set, not before — no need to front-load it speculatively.
 
-### 11.3 CI/CD maturity
+### 12.3 CI/CD maturity
 
 **Status: still the Phase 0 pipeline, now stale rather than just minimal.** `.github/workflows/ci.yml`'s `prisma migrate diff` step still carries its original Phase 0 comment verbatim — *"Phase 0 has no migrations yet; once prisma/migrations exists this step should instead diff --from-migrations against the schema and --exit-code, failing the build on drift"* — but `prisma/migrations/` now has 34 real migrations, and the step still only runs `--from-empty --to-schema-datamodel ... --script > /tmp/expected.sql` with no `--exit-code` gate and nothing checked against the output. In its current form the step can't actually fail a build on schema drift; it just silently generates a file nobody reads. Lint/typecheck/test/build all run and gate correctly for both the Node and Python halves of CI.
 
@@ -232,7 +260,7 @@ All three items below were written at Phase 0 as forward-looking commitments to 
 
 ---
 
-## 12. Suggested Parallelization (if more than one builder)
+## 13. Suggested Parallelization (if more than one builder)
 
 - **Track A (backend core)**: Phase 1 foundation → Phase 3/4 academics & assessment. This track owns auth/identity and can't be parallelized much within itself — it's inherently sequential early on.
 - **Track B (frontend)**: Next.js shell + design system can start as soon as `packages/types` has stub DTOs for whatever Phase 1 exposes, and stays roughly one phase behind whichever backend phase is active — never blocking, but never far ahead either, since it needs real contracts to build against.
@@ -240,7 +268,7 @@ All three items below were written at Phase 0 as forward-looking commitments to 
 
 ---
 
-## 13. What Not to Build Early
+## 14. What Not to Build Early
 
 Resist building these ahead of when the PRD/ARCHITECTURE actually call for them — each is either an explicit Non-Goal or a deferred decision, and building it early is wasted work against a moving target:
 

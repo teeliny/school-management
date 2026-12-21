@@ -2,7 +2,7 @@
 
 **Status:** Draft v1.0
 **Owner:** Taiwo Yinusa
-**Last updated:** 2026-07-20
+**Last updated:** 2026-12-21
 
 ---
 
@@ -89,6 +89,7 @@ These five roles are the only personas the application itself models. Deploying 
 8. **Timetable & Exam Scheduling** — class/subject/teacher schedule, AI-assisted class & exam timetable generation, AI-assisted invigilation assignment, admin approval workflow
 9. **Fees & Billing** — fee structures, invoices, payments, receipts
 10. **Notifications** — in-app (WebSocket) + email (Resend)
+11. **Public Blog** (added 2026-12-21) — school news on the public website for prospective parents, written by commissioned staff/students and passed through a staged editorial approval workflow (§3.12, §6.10)
 
 ---
 
@@ -341,6 +342,31 @@ Subject teachers set homework ("Assignments" in the UI) for one subject + class 
 
 **No new source-of-truth table.** The calendar is a read-aggregation across dates that already live in their owning tables — `Term.startDate/endDate`, `AssessmentComponent.inputOpensAt/inputClosesAt/publishAt`, `ReportWindow.inputOpensAt/inputClosesAt`, and (once Phase 7 exists) `ExamSchedule.date`. Duplicating these into a separate calendar-events table would create a second source of truth that drifts from the real one; instead, a `GET /calendar` endpoint queries across the owning tables for a given date range and returns a unified, computed list of `{ type, title, date, endDate?, meta }` entries. Visibility is not sensitive — these are scheduling dates, not scores — so any authenticated user can read the calendar; what differs per role is which event types are relevant to show by default in the UI (e.g. a parent's calendar view emphasizes publish dates, a subject teacher's emphasizes their own input windows), which is a frontend filtering concern, not a backend authorization one.
 
+### 3.12 Public Blog (added 2026-12-21)
+
+A blog on the school's public website (the existing `(public)` route group alongside Home/About/Academics/Admissions/Careers), aimed at **prospective parents**. Posts are written by staff or students who have been **commissioned** by the school's editorial team, and go through four stages before anything becomes public: editor sign-off → Principal/Headteacher/Vice Principal approval → Admin final approval and publish. The Super-Admin (Proprietor) can skip every stage. Content lives in this deployment's Postgres like everything else: no external CMS, since each school is its own deployment (§2.2) and authors must use the same invitation-only accounts and CASL permissions as the rest of the product.
+
+- **`BlogEditorAssignment`** — the school's standing editorial team. id, userId (must hold a `StaffProfile`), assignedByUserId, isActive, assignedAt, revokedAt. **Not tied to an academic session:** the team carries over from one session to the next and can be changed at any time. Made by a Principal or Headteacher (or the Super-Admin). **At most 3 active rows** (counted inside the assigning transaction, since a partial unique index can't express a count), and at most one active row per user (partial unique index `WHERE "isActive" = true`, the `StaffAssignment` precedent). Revoked rows are kept as history. Revoking an editor is refused while they're the lead editor on an open commission; the Principal reassigns the lead first.
+- **`BlogCommission`** — one piece of work: id, sessionId, topic, brief, leadEditorUserId (must be on the active editorial team), createdByUserId (an editor), writingClosesAt (the writing window's deadline), status (`OPEN` → `CLOSED` | `CANCELLED`), createdAt. Creating a commission also creates its single `BlogPost` in `DRAFT`. The lead editor **cannot also be one of its writers** (that would be self-approval at the editor stage).
+- **`BlogCommissionWriter`** — commissionId, userId, unique per pair. A writer is any staff user, or a student whose `StudentProfile.status` is `ACTIVE`; a student who leaves ACTIVE loses write access immediately. Writers are added and removed by the commission's editors.
+- **`BlogPost`** — id, commissionId (nullable: null only for a post the Super-Admin writes directly), slug (unique; generated from the title at editor sign-off, editable until first publish, then frozen so links never break), title, excerpt, body (`jsonb`: the rich-text editor's document, never raw HTML), coverImageKey (storage object key, never a URL, same rule as `SchoolProfile.logoUrl`), stage (see below), bylineSnapshot (`jsonb`, frozen at first publish, see FR10.11), photoConsentConfirmedAt/ByUserId, publishAt, publishedAt, publishedByUserId, bypassedByUserId (set when the Super-Admin skipped stages), archivedAt, createdAt/updatedAt.
+- **`BlogPostRevision`** — an immutable snapshot of title/excerpt/body/coverImageKey: id, postId, revisionNumber, createdByUserId, createdAt. Taken at every submission, at editor sign-off, and at every edit to a published post. Each approval records the revision it approved, so it is always clear exactly what text each person approved.
+- **`BlogPostEvent`** — the timeline every participant sees: id, postId, action (`SUBMITTED`, `SIGNED_OFF`, `PRINCIPAL_APPROVED`, `CHANGES_REQUESTED`, `REJECTED`, `PUBLISHED`, `SCHEDULED`, `BYPASS_PUBLISHED`, `WINDOW_EXTENDED`, `EDITED_AFTER_PUBLISH`, `ARCHIVED`), fromStage, toStage, actorUserId, revisionId (nullable), note (required for `CHANGES_REQUESTED` and `REJECTED`), createdAt.
+- **`BlogReviewComment`** — internal comments on a post during review: id, postId, revisionId, authorUserId, body, resolvedAt. Never shown publicly. (There are **no public reader comments** in v1, see §10.)
+- **`BlogMedia`** — images uploaded into a post body or as its cover: id, postId, storageKey, mimeType (JPEG/PNG/WebP), sizeBytes (≤ 5 MB), uploadedByUserId.
+
+**`BlogPost.stage`:**
+
+```text
+DRAFT (writers edit while the commission window is open)
+  → IN_EDITORIAL_REVIEW → AWAITING_PRINCIPAL → AWAITING_ADMIN → SCHEDULED → PUBLISHED → ARCHIVED
+        ↑________ CHANGES_REQUESTED (from any review stage, note required) ________|
+  REJECTED (from any review stage, note required; final)
+  Super-Admin: any stage → SCHEDULED / PUBLISHED (logged as BYPASS_PUBLISHED)
+```
+
+Content is **locked from editor sign-off onward**: the Principal/Headteacher and Admin stages can approve, request changes or reject, but never edit. Any change sends the post back to `CHANGES_REQUESTED`, and the resubmitted version passes through every stage again from `IN_EDITORIAL_REVIEW`.
+
 ---
 
 ## 4. Entity Relationship Summary (textual)
@@ -417,6 +443,13 @@ User 1—* Notification
 | Trigger AI weekly duty roster generation⁵ | ✅ | ❌ (unless also Principal or Headteacher⁵) | ❌ | ❌ | ✅ (Registrar) | ❌ | ❌ |
 | Approve/publish AI-generated weekly duty rosters⁴ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Eligible for weekly duty | ❌² | ✅ (unless also Principal/VP) | ✅ | ✅ | ❌ (Bursar excluded by rule) | ❌ | ❌ |
+| Assign or change the blog editorial team (1–3 staff)⁹ | ✅ | ❌ (unless also Principal or Headteacher⁹) | ❌ (unless also Principal or Headteacher⁹) | ❌ (unless also Principal or Headteacher⁹) | ❌ | ❌ | ❌ |
+| Commission blog posts, grant writers a window, edit & sign off as editor⁹ | ✅ | ❌ (unless on the editorial team) | ❌ (unless on the editorial team) | ❌ (unless on the editorial team) | ❌ (unless on the editorial team) | ❌ | ❌ |
+| Write a blog post⁹ | ✅ (directly, no commission) | ❌ (unless commissioned) | ❌ (unless commissioned) | ❌ (unless commissioned) | ❌ (unless commissioned) | ❌ | ❌ (unless commissioned, ACTIVE students only) |
+| Approve a blog post at the Principal/Headteacher stage⁹ | ✅ (via bypass) | ❌ (unless also Principal, Headteacher or Vice Principal⁹) | ❌ (unless also Principal, Headteacher or Vice Principal⁹) | ❌ (unless also Principal, Headteacher or Vice Principal⁹) | ❌ | ❌ | ❌ |
+| Final approval & publish/schedule a blog post; edit or archive a published post⁹ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Publish a blog post skipping every approval stage⁹ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| See a blog post's stage & timeline before it's public⁹ | ✅ | ✅ | ❌ (unless a participant) | ❌ (unless a participant) | ❌ (unless a participant) | ❌ | ❌ (unless a participant) |
 
 ¹ Owner-only capabilities — exclusive to Super-Admin even though Super-Admin otherwise has every Admin permission plus these. Admin does not gain them even as an "Admin+" superset.
 
@@ -433,6 +466,8 @@ User 1—* Notification
 ⁷ The one capability in this table that isn't "Super-Admin plus a subset for Admin" — the Broadsheet's table cell says ❌ for every role column above, but a STAFF user whose active `StaffAssignment` includes `PRINCIPAL`, `HEADTEACHER`, or `VICE_PRINCIPAL` can view it too (same "covers both/all three StaffAssignment types" precedent as the `ReportComment.PRINCIPAL` comment type, §3.6), granted directly rather than through a table column since none of these titles has its own column here. Admin — unlike almost everywhere else in this matrix — does not get it at all, not even scoped.
 
 ⁸ `VICE_PRINCIPAL` is folded into every "Principal or Headteacher" carve-out in this table **except** the AI-scheduling rows (footnotes 4 and 5: triggering/manually-editing generation, and the "Manage exam schedule (manual)" row) — a product decision that Vice Principal assists the Principal's day-to-day academic/operational work (curriculum, assessment, report cards, comments, attendance, timetable slots, broadsheet, admission-inquiry visibility) without inheriting the AI-scheduling generation/draft-editing authority. Wherever Vice Principal *is* included, it shares Principal's `JSS`/`SSS` scope specifically (never Headteacher's Creche/Nursery/Primary scope) — see `resolvePrincipalHeadteacherCategories` (`apps/api/src/common/class-level-category-scope.ts`), which treats `VICE_PRINCIPAL` identically to `PRINCIPAL`.
+
+⁹ Blog permissions (§3.12, §6.10) come from **per-post participation rows, not new roles**: being on the active `BlogEditorAssignment` team, or being a `BlogCommissionWriter` on that post's commission. **Assigning the editorial team** needs an active `PRINCIPAL` or `HEADTEACHER` `StaffAssignment`. **Approving at the Principal/Headteacher stage** also accepts `VICE_PRINCIPAL`, consistent with footnote 8. Any Principal, Headteacher or Vice Principal may approve any post, whatever section its writer belongs to. Nobody may approve a post at a stage where they are also one of its writers (or, at the Principal/Headteacher stage, its signing editor); if that leaves no eligible approver, the Super-Admin's bypass is the way through. "Participant" means a writer on the post's commission, a member of the editorial team, any Principal/Headteacher/Vice Principal, any Admin, or the Super-Admin.
 
 Enforcement: NestJS `@Roles()` + `@RequirePermission()` decorators backed by CASL (attribute-based access control) or custom guards — role alone is insufficient for scoped rules like "class teacher sees only her class," which require row-level ownership checks (staff's active `StaffAssignment` records) evaluated per-request, not just role name.
 
@@ -639,6 +674,26 @@ The tables below specify format and rationale per stat, by role. Roles/titles ma
 | Special status (prefect/rep) | Badge, inline near name | Not data-heavy, just a flag |
 | Notifications | List | Same feed pattern as Parent |
 
+### 6.10 Public Blog (added 2026-12-21)
+
+- FR10.1: **Editorial team.** A Principal or Headteacher (or the Super-Admin) assigns 1–3 staff as the school's editorial team. The team is not tied to an academic session: it carries over automatically when a new session starts, and can be changed at any time by adding or revoking editors (revoking is refused while the editor leads an open commission; reassign the lead first). Revoking an editor doesn't affect posts already past editor sign-off.
+- FR10.2: **Commissions and writing windows.** An editor creates a commission: topic, brief, lead editor (any team member who isn't a writer on it), one or more writers (staff, or ACTIVE students), and a `writingClosesAt` deadline. Writers can edit the post only while it is `DRAFT` or `CHANGES_REQUESTED` **and** the window is open. When the deadline passes the draft locks; an editor can extend the deadline (logged `WINDOW_EXTENDED`), move the draft into review as it stands, or cancel the commission.
+- FR10.3: **Submitting.** A writer submits → `IN_EDITORIAL_REVIEW` (revision snapshot taken). Editors on the team can edit the content and leave `BlogReviewComment`s at this stage.
+- FR10.4: **Editor sign-off.** The commission's lead editor signs off → `AWAITING_PRINCIPAL`. Sign-off requires the photo-consent confirmation (FR10.12) if the post contains any image, generates the slug, and takes the revision snapshot that later approvals refer to. From here on the content is locked (§3.12).
+- FR10.5: **Principal/Headteacher approval.** Any active Principal, Headteacher or Vice Principal who isn't one of the post's writers or its signing editor approves → `AWAITING_ADMIN`, requests changes, or rejects.
+- FR10.6: **Admin final approval.** Any Admin (or the Super-Admin) who isn't one of the post's writers publishes now → `PUBLISHED`, or schedules it with a future `publishAt` → `SCHEDULED`. They can also request changes or reject. A scheduled post becomes `PUBLISHED` at `publishAt` via a delayed worker job, which also triggers the public-page revalidation (FR10.9).
+- FR10.7: **Requesting changes and rejecting.** Any reviewer at any review stage can request changes (note required) → `CHANGES_REQUESTED`. If the writing window is still open the post goes back to the writers; if it has closed, it goes to the editors, who either extend the window or make the changes themselves. A resubmission restarts at `IN_EDITORIAL_REVIEW` and goes through every stage again. Rejection (note required) is final; the commission can be cancelled or a new one created.
+- FR10.8: **Super-Admin bypass.** The Super-Admin can publish or schedule a post from any stage, or write one directly with no commission. Every bypass is recorded as `BYPASS_PUBLISHED` with `bypassedByUserId`, audited, and shown in the timeline as "Published directly by the Proprietor".
+- FR10.9: **Public pages.** `/blog` (paginated list, newest first) and `/blog/[slug]` show only posts with `stage = PUBLISHED`, `publishedAt <= now()` and no `archivedAt`. Pages are statically rendered with ISR. The API calls a secret-protected revalidation route on the web app whenever a post is published, edited after publishing, or archived, so changes are live within seconds with no redeploy. Each post has `generateMetadata` (title, excerpt, cover image as Open Graph image). Published posts are added to `sitemap.ts`, and `/blog/rss.xml` serves an RSS feed.
+- FR10.10: **Editing after publishing.** Admins and the Super-Admin can edit a published post directly (new `BlogPostRevision`, `EDITED_AFTER_PUBLISH` event, audited, revalidated) or archive it (removed from the public site, kept in the system). The slug never changes after the first publish.
+- FR10.11: **Bylines (safeguarding).** A staff writer is shown by full name. A student writer is shown by **first name and class level only** (e.g. "Amara, JSS 2"), never surname, admission number or photo. The byline is frozen in `bylineSnapshot` at first publish, so a later class change, graduation or withdrawal doesn't alter old posts.
+- FR10.12: **Photo consent.** If a post contains any image, the signing editor must tick "I confirm consent has been obtained for every identifiable person in these images" before signing off. The confirmation (who and when) is shown to the Principal/Headteacher and Admin.
+- FR10.13: **Content format and safety.** The body is stored as the editor's JSON document and rendered to HTML on the server through an allowlist: paragraphs, H2/H3, bold/italic, bulleted and numbered lists, blockquote, links (`rel="nofollow noopener"`), and images that reference this post's own `BlogMedia`. No raw HTML, scripts, iframes or third-party embeds in v1.
+- FR10.14: **Images.** JPEG/PNG/WebP up to 5 MB, stored through `StorageAdapter` as object keys. The public site serves them through a web-app proxy route (the `/school-logo` pattern), never as expiring signed URLs, and **only** for media belonging to a published post; draft and in-review images are only reachable through per-request signed URLs inside the app.
+- FR10.15: **Status visibility.** Every participant (footnote 9 of §5) sees a stage tracker and the full `BlogPostEvent` timeline (actor, action, time, note) for the posts they're involved in. Users who aren't participants see nothing until the post is public.
+- FR10.16: **Notifications** (in-app by default, customisable like any template): `BLOG_COMMISSIONED` (writers), `BLOG_WINDOW_CLOSING` (writers, 24 hours before the deadline), `BLOG_SUBMITTED` (editors), `BLOG_SIGNED_OFF` (Principals/Headteachers/Vice Principals), `BLOG_PRINCIPAL_APPROVED` (Admins), `BLOG_CHANGES_REQUESTED` and `BLOG_REJECTED` (writers and editors), `BLOG_PUBLISHED` (all participants), and `BLOG_STAGE_REMINDER` to whoever must act next when a post has sat at the same review stage for 3 days (configurable).
+- FR10.17: **Audit.** Every stage change, edit after publishing, editor assignment and bypass goes through `@Audited`.
+
 ---
 
 ## 7. Non-Functional Requirements
@@ -678,6 +733,7 @@ The tables below specify format and rationale per stat, by role. Roles/titles ma
 | Phase 6 — Notifications & Polish | WebSocket in-app notifications, Resend email integration for all events, notification preferences, audit log, performance hardening |
 | Phase 7 — AI Scheduling | AI-assisted class & exam timetable generation (constraint-based: calculation-subject morning placement, spread rules; mid-term exam runs additionally take generation-time max-subjects-per-day and calculation/non-calculation subject duration parameters), AI-assisted invigilation assignment (excluding Bursar/Principal/VP, hard-excluding a subject's own teacher for JSS/SSS), AI-assisted weekly duty roster generation (admin-specified teacher count per week, JSS/SSS and Creche/Nursery/Primary generated as separate groups), `SchedulingConstraint` admin configuration UI, review & approval workflow for all AI-generated schedules (class timetables: Admin/Super-Admin; exam timetables, invigilation & weekly duty: Admin only) |
 | Phase 8 — Dashboards | Real per-role dashboards (§6.9) replacing the Phase 1 shell — stat cards, tables, charts, and grids per FR9.4–FR9.9, built against data every prior phase already produces (fees/Phase 5, assessment/Phase 4, attendance/Phase 5, scheduling/Phase 7, notifications/Phase 6) |
+| Phase 9 — Public Blog | Public blog for prospective parents (§3.12, §6.10): standing editorial team (1–3, assigned by Principal/Headteacher, carries over between sessions), commissions with writing windows for staff/student writers, editor sign-off → Principal/Headteacher/Vice Principal approval → Admin final approval/publish, Super-Admin bypass, stage tracker + timeline for participants, revision history, ISR public pages with on-demand revalidation, SEO/RSS |
 
 ---
 
@@ -696,6 +752,8 @@ The tables below specify format and rationale per stat, by role. Roles/titles ma
 - Ownership transfer UX (FR1.9): should the outgoing Super-Admin automatically be demoted to `ADMIN` (recommended — preserves their access), or fully removed from the school? Also whether transfer requires the *incoming* owner to confirm/accept, or takes effect immediately on the outgoing Super-Admin's action alone.
 - Native mobile app — API design (REST + WebSocket) is mobile-ready; no native client planned in v1.
 - Configurable grading systems (some Nigerian schools use A1-F9 WAEC-style, others A-F) — `GradeScale` table already supports this, just needs a setup UI.
+- Blog: public reader comments are deliberately out of scope for v1 (moderation burden, spam, and comments about children on a school site). Revisit only if a school asks, and then with pre-moderation.
+- Blog: tags/categories (e.g. Sports, Academics, Events) and a featured-post slot on the public home page are likely next additions once there are enough posts to need them.
 
 ---
 
