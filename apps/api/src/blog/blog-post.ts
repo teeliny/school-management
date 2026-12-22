@@ -24,6 +24,7 @@ import type { RequestUser } from "../auth/jwt.strategy";
 import { Audited } from "../audit/audited.decorator";
 import type { AuditRequestOverrides } from "../audit/audit.interceptor";
 import { BlogAccessService, type BlogPostWithContext } from "./blog-access";
+import { BlogMediaService } from "./blog-media";
 import {
   type BlogActor,
   type BlogPostContext,
@@ -71,6 +72,7 @@ export class BlogPostService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: BlogAccessService,
+    private readonly media: BlogMediaService,
   ) {}
 
   async findAll(user: RequestUser, filter: { stage?: BlogPostStage }) {
@@ -119,7 +121,8 @@ export class BlogPostService {
 
   async update(id: string, dto: UpdateBlogPostDto, user: RequestUser) {
     const actor = await this.access.resolveActor(user);
-    const touchesContent = dto.title !== undefined || dto.excerpt !== undefined || dto.body !== undefined;
+    const touchesContent =
+      dto.title !== undefined || dto.excerpt !== undefined || dto.body !== undefined || dto.coverMediaId !== undefined;
     if (!touchesContent && dto.slug === undefined) throw new BadRequestException("Nothing to update");
 
     await this.prisma.$transaction(async (tx) => {
@@ -145,6 +148,15 @@ export class BlogPostService {
         if (dto.title !== undefined) data.title = dto.title;
         if (dto.excerpt !== undefined) data.excerpt = dto.excerpt;
         if (dto.body !== undefined) data.body = dto.body === null ? Prisma.DbNull : await this.cleanBody(tx, id, dto.body);
+        if (dto.coverMediaId !== undefined) {
+          if (dto.coverMediaId === null) {
+            data.coverImageKey = null;
+          } else {
+            const cover = await tx.blogMedia.findFirst({ where: { id: dto.coverMediaId, postId: id } });
+            if (!cover) throw new BadRequestException("The cover must be an image uploaded to this post");
+            data.coverImageKey = cover.storageKey;
+          }
+        }
       }
 
       const updated = await tx.blogPost.update({ where: { id }, data });
@@ -438,7 +450,7 @@ export class BlogPostService {
 
   private async present(post: BlogPostWithContext, actor: BlogActor, ctx: BlogPostContext) {
     const now = new Date();
-    const [events, leadEditor] = await Promise.all([
+    const [events, leadEditor, mediaRows] = await Promise.all([
       this.prisma.blogPostEvent.findMany({
         where: { postId: post.id },
         include: { actorUser: { select: personSelect }, revision: { select: { revisionNumber: true } } },
@@ -447,7 +459,12 @@ export class BlogPostService {
       post.commission
         ? this.prisma.user.findUnique({ where: { id: post.commission.leadEditorUserId }, select: personSelect })
         : null,
+      this.prisma.blogMedia.findMany({ where: { postId: post.id }, orderBy: { createdAt: "asc" } }),
     ]);
+    // Signed per response (FR10.14); the stored key itself never leaves the API.
+    const media = await this.media.withUrls(mediaRows);
+    const coverRow = mediaRows.find((m) => m.storageKey === post.coverImageKey);
+    const cover = coverRow ? (media.find((m) => m.id === coverRow.id) ?? null) : null;
     const edit = contentEditMode(actor, ctx, now);
     const c = post.commission;
     return {
@@ -456,7 +473,8 @@ export class BlogPostService {
       excerpt: post.excerpt,
       body: post.body,
       slug: post.slug,
-      coverImageKey: post.coverImageKey,
+      cover: cover ? { mediaId: cover.id, url: cover.url } : null,
+      media,
       stage: post.stage,
       stageChangedAt: post.stageChangedAt,
       publishAt: post.publishAt,

@@ -12,6 +12,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  ValidateIf,
   MaxLength,
 } from "class-validator";
 
@@ -101,6 +102,12 @@ export class UpdateBlogPostDto {
   @IsOptional()
   @IsObject()
   body?: Record<string, unknown> | null;
+
+  // A BlogMedia id of this post to use as the cover; null removes the cover.
+  @IsOptional()
+  @ValidateIf((_o, value) => value !== null)
+  @IsUUID()
+  coverMediaId?: string | null;
 
   // Admin-only, and only until first publish (frozen afterwards).
   @IsOptional()

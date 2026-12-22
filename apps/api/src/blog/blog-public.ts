@@ -8,6 +8,7 @@ const PAGE_SIZE = 12;
 // writer user ids or anything internal. The byline is the frozen snapshot
 // (FR10.11), never a live join to User.
 const publicSelect = {
+  id: true,
   slug: true,
   title: true,
   excerpt: true,
@@ -26,6 +27,25 @@ export function livePostWhere(now: Date = new Date()): Prisma.BlogPostWhereInput
 export class BlogPublicService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * The public shape: the cover as a BlogMedia id (served by the web app's
+   * /blog-media/[id] route), never a storage key, and no internal post id.
+   */
+  private async toPublic<T extends { id: string; coverImageKey: string | null }>(posts: T[]) {
+    const keys = posts.map((p) => p.coverImageKey).filter((k): k is string => k !== null);
+    const covers = keys.length
+      ? await this.prisma.blogMedia.findMany({
+          where: { storageKey: { in: keys }, postId: { in: posts.map((p) => p.id) } },
+          select: { id: true, storageKey: true },
+        })
+      : [];
+    const byKey = new Map(covers.map((c) => [c.storageKey, c.id]));
+    return posts.map(({ id: _id, coverImageKey, ...rest }) => ({
+      ...rest,
+      coverMediaId: coverImageKey ? (byKey.get(coverImageKey) ?? null) : null,
+    }));
+  }
+
   async list(page: number) {
     const where = livePostWhere();
     const [total, posts] = await Promise.all([
@@ -38,7 +58,7 @@ export class BlogPublicService {
         take: PAGE_SIZE,
       }),
     ]);
-    return { posts, page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
+    return { posts: await this.toPublic(posts), page, pageSize: PAGE_SIZE, total, totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)) };
   }
 
   async bySlug(slug: string) {
@@ -47,7 +67,7 @@ export class BlogPublicService {
       select: { ...publicSelect, body: true },
     });
     if (!post) throw new NotFoundException("Post not found");
-    return post;
+    return (await this.toPublic([post]))[0];
   }
 
   /** For the sitemap and RSS feed. */
