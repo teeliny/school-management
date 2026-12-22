@@ -23,7 +23,16 @@ export type NotificationType =
   | "CAREER_CONTACT_INQUIRY_RECEIVED"
   | "HOMEWORK_ASSIGNED"
   | "HOMEWORK_SUBMITTED"
-  | "HOMEWORK_MARKED";
+  | "HOMEWORK_MARKED"
+  | "BLOG_COMMISSIONED"
+  | "BLOG_WINDOW_CLOSING"
+  | "BLOG_SUBMITTED"
+  | "BLOG_SIGNED_OFF"
+  | "BLOG_PRINCIPAL_APPROVED"
+  | "BLOG_CHANGES_REQUESTED"
+  | "BLOG_REJECTED"
+  | "BLOG_PUBLISHED"
+  | "BLOG_STAGE_REMINDER";
 
 export type NotificationChannel = "IN_APP" | "EMAIL" | "BOTH";
 
@@ -191,6 +200,72 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: DefaultNotificationTemplate[] = [
     channel: "IN_APP",
     subject: "Assignment marked: {{subjectName}}",
     bodyTemplate: '{{studentName}}\'s {{subjectName}} assignment "{{homeworkTitle}}" has been marked{{scoreText}}.',
+    isCritical: false,
+  },
+  // Public blog (PRD FR10.16). Also seeded by migration
+  // 20261222090100_seed_blog_notification_templates for deployments set up
+  // before these types existed — keep that SQL's copy in sync.
+  {
+    key: "BLOG_COMMISSIONED",
+    channel: "IN_APP",
+    subject: "You've been asked to write for the school blog",
+    bodyTemplate: 'You\'ve been commissioned to write "{{topic}}". Your writing window closes {{deadline}}.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_WINDOW_CLOSING",
+    channel: "IN_APP",
+    subject: "Blog post due soon",
+    bodyTemplate: 'Your writing window for "{{postTitle}}" closes {{deadline}}. Submit it before then.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_SUBMITTED",
+    channel: "IN_APP",
+    subject: "Blog post ready for review",
+    bodyTemplate: '"{{postTitle}}" was submitted by {{actorName}} and is ready for editorial review.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_SIGNED_OFF",
+    channel: "IN_APP",
+    subject: "Blog post waiting for your approval",
+    bodyTemplate: '"{{postTitle}}" was signed off by {{actorName}} and needs Principal, Headteacher or Vice Principal approval.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_PRINCIPAL_APPROVED",
+    channel: "IN_APP",
+    subject: "Blog post ready to publish",
+    bodyTemplate: '"{{postTitle}}" was approved by {{actorName}} and is waiting for final approval.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_CHANGES_REQUESTED",
+    channel: "IN_APP",
+    subject: "Changes requested on a blog post",
+    bodyTemplate: '{{actorName}} asked for changes to "{{postTitle}}": {{note}}',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_REJECTED",
+    channel: "IN_APP",
+    subject: "Blog post not going ahead",
+    bodyTemplate: '"{{postTitle}}" won\'t be published ({{actorName}}): {{note}}',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_PUBLISHED",
+    channel: "IN_APP",
+    subject: "Blog post published",
+    bodyTemplate: '"{{postTitle}}" is now live on the school website.',
+    isCritical: false,
+  },
+  {
+    key: "BLOG_STAGE_REMINDER",
+    channel: "IN_APP",
+    subject: "A blog post is waiting for you",
+    bodyTemplate: '"{{postTitle}}" has been waiting for {{stageLabel}} for {{days}} days.',
     isCritical: false,
   },
 ];

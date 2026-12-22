@@ -22,3 +22,4 @@ export * from "./assessment-progress";
 export * from "./report-comment-suggestions";
 export * from "./blog-content";
 export * from "./blog-revalidation";
+export * from "./blog-notifications";

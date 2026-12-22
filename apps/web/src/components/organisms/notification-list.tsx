@@ -31,6 +31,15 @@ const FILTERABLE_TYPES: { value: NotificationType; label: string }[] = [
   { value: "HOMEWORK_ASSIGNED", label: "New assignment" },
   { value: "HOMEWORK_SUBMITTED", label: "Assignment submitted" },
   { value: "HOMEWORK_MARKED", label: "Assignment marked" },
+  { value: "BLOG_COMMISSIONED", label: "Blog: commissioned" },
+  { value: "BLOG_WINDOW_CLOSING", label: "Blog: deadline soon" },
+  { value: "BLOG_SUBMITTED", label: "Blog: submitted" },
+  { value: "BLOG_SIGNED_OFF", label: "Blog: awaiting approval" },
+  { value: "BLOG_PRINCIPAL_APPROVED", label: "Blog: ready to publish" },
+  { value: "BLOG_CHANGES_REQUESTED", label: "Blog: changes requested" },
+  { value: "BLOG_REJECTED", label: "Blog: not going ahead" },
+  { value: "BLOG_PUBLISHED", label: "Blog: published" },
+  { value: "BLOG_STAGE_REMINDER", label: "Blog: waiting for you" },
 ];
 
 /**

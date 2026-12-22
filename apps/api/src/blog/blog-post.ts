@@ -26,6 +26,7 @@ import type { AuditRequestOverrides } from "../audit/audit.interceptor";
 import { BlogAccessService, type BlogPostWithContext } from "./blog-access";
 import { BlogMediaService } from "./blog-media";
 import { BlogRevalidationService } from "./blog-revalidation";
+import { BlogNotificationService, type BlogStageNotice } from "./blog-notifications";
 import {
   type BlogActor,
   type BlogPostContext,
@@ -75,6 +76,7 @@ export class BlogPostService {
     private readonly access: BlogAccessService,
     private readonly media: BlogMediaService,
     private readonly revalidation: BlogRevalidationService,
+    private readonly notices: BlogNotificationService,
   ) {}
 
   async findAll(user: RequestUser, filter: { stage?: BlogPostStage }) {
@@ -193,6 +195,8 @@ export class BlogPostService {
 
     // Set when this change alters what the public site shows (FR10.9).
     let publicSlug: string | null = null;
+    // Who to tell, once the change has committed (FR10.16).
+    let notice: (BlogStageNotice & { to: BlogPostStage }) | null = null;
     await this.prisma.$transaction(async (tx) => {
       await this.lockPost(tx, id);
       const post = await this.access.loadPost(id, tx);
@@ -291,10 +295,18 @@ export class BlogPostService {
         revisionId,
         data,
       });
-      // Phase 9 step 7 hooks in here: notify whoever acts next.
+      notice = {
+        postId: post.id,
+        postTitle: post.title,
+        actorUserId: user.id,
+        writerUserIds: post.commission?.writers.map((w) => w.userId) ?? [],
+        note,
+        to,
+      };
     });
 
     if (publicSlug) this.revalidation.revalidate([publicSlug]);
+    if (notice) await this.notify(action, notice);
     return this.findOne(id, user);
   }
 
@@ -340,6 +352,29 @@ export class BlogPostService {
   }
 
   // ---------------------------------------------------------------------
+
+  /** FR10.16: tell whoever acts next. Failures are logged, never thrown. */
+  private async notify(action: BlogWorkflowAction, n: BlogStageNotice & { to: BlogPostStage }) {
+    switch (action) {
+      case "submit":
+        return this.notices.submitted(n);
+      case "signOff":
+        return this.notices.signedOff(n);
+      case "approvePrincipal":
+        return this.notices.principalApproved(n);
+      case "requestChanges":
+        return this.notices.sentBack(n, "BLOG_CHANGES_REQUESTED");
+      case "reject":
+        return this.notices.sentBack(n, "BLOG_REJECTED");
+      case "publish":
+      case "publishDirectly":
+        // A scheduled post is announced when the worker puts it live.
+        if (n.to === BlogPostStage.PUBLISHED) return this.notices.published(n.postId, n.postTitle, n.writerUserIds, n.actorUserId);
+        return;
+      case "archive":
+        return;
+    }
+  }
 
   private async assertCanView(id: string, user: RequestUser) {
     const actor = await this.access.resolveActor(user);

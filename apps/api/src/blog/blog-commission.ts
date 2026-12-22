@@ -23,6 +23,7 @@ import { Audited } from "../audit/audited.decorator";
 import type { AuditRequestOverrides } from "../audit/audit.interceptor";
 import { BlogAccessService } from "./blog-access";
 import { canCancelCommissionAt } from "./blog-workflow";
+import { BlogNotificationService } from "./blog-notifications";
 import {
   CancelBlogCommissionDto,
   CreateBlogCommissionDto,
@@ -55,6 +56,7 @@ export class BlogCommissionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: BlogAccessService,
+    private readonly notices: BlogNotificationService,
   ) {}
 
   async findAll(user: RequestUser) {
@@ -77,7 +79,7 @@ export class BlogCommissionService {
     const session = await this.prisma.academicSession.findFirst({ where: { isCurrent: true }, select: { id: true } });
     if (!session) throw new BadRequestException("Set a current academic session before commissioning posts");
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const commission = await tx.blogCommission.create({
         data: {
           academicSessionId: session.id,
@@ -94,6 +96,11 @@ export class BlogCommissionService {
       });
       return tx.blogCommission.findUniqueOrThrow({ where: { id: commission.id }, include: commissionInclude });
     });
+    await this.notices.commissioned(
+      { topic: created.topic, writingClosesAt: created.writingClosesAt, writerUserIds: dto.writerUserIds },
+      user.id,
+    );
+    return created;
   }
 
   async setWriters(id: string, dto: SetBlogCommissionWritersDto, user: RequestUser) {
@@ -173,7 +180,7 @@ export class BlogCommissionService {
       throw new ConflictException("This post has been signed off. A reviewer can reject it instead");
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const cancelled = await this.prisma.$transaction(async (tx) => {
       await tx.blogCommission.update({ where: { id }, data: { status: BlogCommissionStatus.CANCELLED } });
       if (post) {
         await this.access.changeStage(tx, post, {
@@ -185,6 +192,19 @@ export class BlogCommissionService {
       }
       return tx.blogCommission.findUniqueOrThrow({ where: { id }, include: commissionInclude });
     });
+    if (post) {
+      await this.notices.sentBack(
+        {
+          postId: post.id,
+          postTitle: post.title,
+          actorUserId: user.id,
+          writerUserIds: commission.writers.map((w) => w.userId),
+          note: dto.note ? `Commission cancelled. ${dto.note}` : "Commission cancelled",
+        },
+        "BLOG_REJECTED",
+      );
+    }
+    return cancelled;
   }
 
   private async findOpenOrThrow(id: string) {
