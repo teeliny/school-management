@@ -15,6 +15,7 @@ const PRIVATE_PATHS = [
   "/assessment-setup",
   "/attendance",
   "/broadsheet",
+  "/editorial",
   "/calendar",
   "/fees",
   "/gradebook",

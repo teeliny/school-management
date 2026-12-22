@@ -14,6 +14,7 @@ const NAV_LINKS = [
   { href: "/about", label: "About" },
   { href: "/academics", label: "Academics" },
   { href: "/admissions", label: "Admissions" },
+  { href: "/blog", label: "Blog" },
   { href: "/careers", label: "Careers & Contact" },
 ];
 
