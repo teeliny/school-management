@@ -78,41 +78,58 @@ export class BlogAccessService {
   }
 
   async buildContext(post: BlogPostWithContext, db: Db = this.prisma): Promise<BlogPostContext> {
-    const signedOffByUserId = await this.currentSignOffActor(post.id, db);
-    const c = post.commission;
-    return {
-      stage: post.stage,
-      commission: c
-        ? {
-            status: c.status,
-            leadEditorUserId: c.leadEditorUserId,
-            writingClosesAt: c.writingClosesAt,
-            writerUserIds: c.writers.map((w) => w.userId),
-            inactiveStudentWriterUserIds: c.writers
-              .filter((w) => w.user.studentProfile && w.user.studentProfile.status !== StudentStatus.ACTIVE)
-              .map((w) => w.userId),
-          }
-        : null,
-      signedOffByUserId,
-      firstPublishedAt: post.publishedAt,
-    };
+    const [ctx] = await this.buildContexts([post], db);
+    return ctx!;
+  }
+
+  /** `buildContext` for a list, in one events query rather than one per post. */
+  async buildContexts(posts: BlogPostWithContext[], db: Db = this.prisma): Promise<BlogPostContext[]> {
+    const signers = await this.currentSignOffActors(
+      posts.map((p) => p.id),
+      db,
+    );
+    return posts.map((post) => {
+      const c = post.commission;
+      return {
+        stage: post.stage,
+        commission: c
+          ? {
+              status: c.status,
+              leadEditorUserId: c.leadEditorUserId,
+              writingClosesAt: c.writingClosesAt,
+              writerUserIds: c.writers.map((w) => w.userId),
+              inactiveStudentWriterUserIds: c.writers
+                .filter((w) => w.user.studentProfile && w.user.studentProfile.status !== StudentStatus.ACTIVE)
+                .map((w) => w.userId),
+            }
+          : null,
+        signedOffByUserId: signers.get(post.id) ?? null,
+        firstPublishedAt: post.publishedAt,
+      };
+    });
   }
 
   /**
-   * The signing editor for the *current* pass: the latest SIGNED_OFF event,
-   * unless the post has been sent back (CHANGES_REQUESTED) since then, in
-   * which case there's no live sign-off.
+   * The signing editor for each post's *current* pass: its latest SIGNED_OFF
+   * event, unless the post has been sent back (CHANGES_REQUESTED) since then,
+   * in which case there's no live sign-off.
    */
-  private async currentSignOffActor(postId: string, db: Db): Promise<string | null> {
-    const latest = await db.blogPostEvent.findFirst({
+  private async currentSignOffActors(postIds: string[], db: Db): Promise<Map<string, string | null>> {
+    if (postIds.length === 0) return new Map();
+    const events = await db.blogPostEvent.findMany({
       where: {
-        postId,
+        postId: { in: postIds },
         action: { in: [BlogPostEventAction.SIGNED_OFF, BlogPostEventAction.CHANGES_REQUESTED] },
       },
       orderBy: { createdAt: "desc" },
-      select: { action: true, actorUserId: true },
+      select: { postId: true, action: true, actorUserId: true },
     });
-    return latest?.action === BlogPostEventAction.SIGNED_OFF ? latest.actorUserId : null;
+    const latest = new Map<string, string | null>();
+    for (const e of events) {
+      if (latest.has(e.postId)) continue;
+      latest.set(e.postId, e.action === BlogPostEventAction.SIGNED_OFF ? e.actorUserId : null);
+    }
+    return latest;
   }
 
   /**

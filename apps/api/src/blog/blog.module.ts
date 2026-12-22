@@ -8,6 +8,7 @@ import { BlogPublicController, BlogPublicService } from "./blog-public";
 import { BlogMediaController, BlogMediaService, BlogPublicMediaController } from "./blog-media";
 import { BlogRevalidationService } from "./blog-revalidation";
 import { BlogNotificationService } from "./blog-notifications";
+import { BlogPeopleService, BlogViewerController } from "./blog-viewer";
 
 // PRD §3.12/§6.10, BUILD_PLAN Phase 9. Self-contained: nothing outside this
 // module reads blog tables.
@@ -20,6 +21,7 @@ import { BlogNotificationService } from "./blog-notifications";
     BlogMediaController,
     BlogPublicController,
     BlogPublicMediaController,
+    BlogViewerController,
   ],
   providers: [
     BlogAccessService,
@@ -30,6 +32,7 @@ import { BlogNotificationService } from "./blog-notifications";
     BlogPublicService,
     BlogRevalidationService,
     BlogNotificationService,
+    BlogPeopleService,
   ],
 })
 export class BlogModule {}

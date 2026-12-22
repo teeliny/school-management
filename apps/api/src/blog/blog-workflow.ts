@@ -214,6 +214,24 @@ export function allowedActions(actor: BlogActor, ctx: BlogPostContext, now: Date
 }
 
 /**
+ * Whether the post is waiting on this viewer (the "waiting for you" queue,
+ * FR10.15): the same people the stage reminder goes to (FR10.16). A writer
+ * while their window is open; the lead editor at editorial review; the
+ * Principal tier, then the Admins, at their stages. Editors who aren't the
+ * lead may still act, and the Super-Admin may bypass anything, but neither
+ * counts as "waiting on you".
+ */
+export function isWaitingOn(actor: BlogActor, ctx: BlogPostContext, now: Date): boolean {
+  if (WRITER_EDITABLE_STAGES.includes(ctx.stage)) {
+    return ctx.commission?.status === BlogCommissionStatus.OPEN && isWriterWithOpenWindow(actor, ctx, now);
+  }
+  if (ctx.stage === BlogPostStage.IN_EDITORIAL_REVIEW) return whyNot("signOff", actor, ctx, now) === null;
+  if (ctx.stage === BlogPostStage.AWAITING_PRINCIPAL) return whyNot("approvePrincipal", actor, ctx, now) === null;
+  if (ctx.stage === BlogPostStage.AWAITING_ADMIN) return whyNot("publish", actor, ctx, now) === null;
+  return false;
+}
+
+/**
  * Who may change title/excerpt/body/cover right now (FR10.2–FR10.4, FR10.10).
  * Returns "edit" for a normal edit, "editPublished" for an Admin edit to a live
  * post (recorded as a new revision + EDITED_AFTER_PUBLISH), or a reason string.

@@ -37,6 +37,7 @@ import {
   contentEditMode,
   eventAction,
   isAdminTier,
+  isWaitingOn,
   postHasContent,
   postHasImages,
   slugify,
@@ -63,6 +64,15 @@ type TransitionInput = {
 
 const NOTE_REQUIRED: BlogWorkflowAction[] = ["requestChanges", "reject"];
 
+/** The stages a post can be "waiting on" someone at (see isWaitingOn). */
+const ACTIONABLE_STAGES: readonly BlogPostStage[] = [
+  BlogPostStage.DRAFT,
+  BlogPostStage.CHANGES_REQUESTED,
+  BlogPostStage.IN_EDITORIAL_REVIEW,
+  BlogPostStage.AWAITING_PRINCIPAL,
+  BlogPostStage.AWAITING_ADMIN,
+];
+
 /**
  * PRD §6.10: blog posts in-app — participant-scoped reads, content editing,
  * and every stage change, via `transition()`. The rules themselves live in
@@ -79,31 +89,84 @@ export class BlogPostService {
     private readonly notices: BlogNotificationService,
   ) {}
 
-  async findAll(user: RequestUser, filter: { stage?: BlogPostStage }) {
+  async findAll(user: RequestUser, filter: { stage?: BlogPostStage; waiting?: boolean }) {
     const actor = await this.access.resolveActor(user);
-    return this.prisma.blogPost.findMany({
-      where: { ...this.access.participantPostWhere(actor), ...(filter.stage ? { stage: filter.stage } : {}) },
-      select: {
-        id: true,
-        title: true,
-        slug: true,
-        stage: true,
-        stageChangedAt: true,
-        publishAt: true,
-        publishedAt: true,
-        updatedAt: true,
+    const rows = await this.listWithContext(actor, filter.stage);
+    const now = new Date();
+    const listed = rows.map(({ post, ctx }) => ({
+      id: post.id,
+      title: post.title,
+      slug: post.slug,
+      stage: post.stage,
+      stageChangedAt: post.stageChangedAt,
+      publishAt: post.publishAt,
+      publishedAt: post.publishedAt,
+      updatedAt: post.updatedAt,
+      commission: post.commission
+        ? {
+            id: post.commission.id,
+            topic: post.commission.topic,
+            writingClosesAt: post.commission.writingClosesAt,
+            leadEditorUser: post.commission.leadEditorUser,
+            writers: post.commission.writers.map((w) => ({
+              user: { id: w.user.id, firstName: w.user.firstName, lastName: w.user.lastName },
+            })),
+          }
+        : null,
+      viewer: { waitingOnYou: isWaitingOn(actor, ctx, now) },
+    }));
+    return filter.waiting ? listed.filter((p) => p.viewer.waitingOnYou) : listed;
+  }
+
+  /**
+   * What the in-app UI needs before it can lay out the blog pages: the
+   * viewer's blog roles (read fresh, like every blog check) and how many
+   * posts are waiting on them. `isParticipant` decides whether the sidebar
+   * shows "Blog" at all.
+   */
+  async viewerSummary(user: RequestUser) {
+    const actor = await this.access.resolveActor(user);
+    const isWriter =
+      (await this.prisma.blogCommissionWriter.count({ where: { userId: user.id } })) > 0;
+    const isParticipant =
+      actor.isSuperAdmin || actor.isAdmin || actor.isPrincipalTier || actor.isEditor || isWriter;
+    const now = new Date();
+    const waitingCount = isParticipant
+      ? (await this.listWithContext(actor, undefined, ACTIONABLE_STAGES)).filter(({ ctx }) => isWaitingOn(actor, ctx, now)).length
+      : 0;
+    return {
+      isSuperAdmin: actor.isSuperAdmin,
+      isAdmin: actor.isAdmin,
+      isPrincipalTier: actor.isPrincipalTier,
+      canManageEditorialTeam: actor.canManageEditorialTeam,
+      isEditor: actor.isEditor,
+      isWriter,
+      isParticipant,
+      waitingCount,
+    };
+  }
+
+  private async listWithContext(actor: BlogActor, stage?: BlogPostStage, stages?: readonly BlogPostStage[]) {
+    const posts = await this.prisma.blogPost.findMany({
+      where: {
+        ...this.access.participantPostWhere(actor),
+        ...(stage ? { stage } : stages ? { stage: { in: [...stages] } } : {}),
+      },
+      include: {
         commission: {
-          select: {
-            id: true,
-            topic: true,
-            writingClosesAt: true,
+          include: {
             leadEditorUser: { select: personSelect },
-            writers: { select: { user: { select: personSelect } } },
+            writers: {
+              orderBy: { createdAt: "asc" },
+              include: { user: { select: { ...personSelect, studentProfile: { select: { status: true } } } } },
+            },
           },
         },
       },
       orderBy: { stageChangedAt: "desc" },
     });
+    const contexts = await this.access.buildContexts(posts);
+    return posts.map((post, i) => ({ post, ctx: contexts[i]! }));
   }
 
   /** The post with its timeline, plus what this viewer may do next (FR10.15). */
@@ -571,9 +634,9 @@ export class BlogPostController {
   // checked in the service (BlogAccessService + blog-workflow.ts), with the
   // Admin/Super-Admin capabilities read from CASL there.
   @Get()
-  findAll(@CurrentUser() user: RequestUser, @Query("stage") stage?: BlogPostStage) {
+  findAll(@CurrentUser() user: RequestUser, @Query("stage") stage?: BlogPostStage, @Query("waiting") waiting?: string) {
     if (stage && !Object.values(BlogPostStage).includes(stage)) throw new BadRequestException("Invalid stage");
-    return this.service.findAll(user, { stage });
+    return this.service.findAll(user, { stage, waiting: waiting === "true" });
   }
 
   @Get(":id")

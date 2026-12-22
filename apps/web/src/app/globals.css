@@ -87,3 +87,68 @@ input[type="password"]::-ms-clear {
 .no-scrollbar {
     overflow: -moz-scrollbars-none; /* Hides the scrollbar */
 }
+/* Blog post body (PRD FR10.13): the in-app editor, the in-app read-only
+   view and the public post page all render the same allowlisted nodes, so
+   they share this one stylesheet. Only those nodes need rules here. */
+.blog-prose {
+  font-size: 15px;
+  line-height: 1.7;
+}
+.blog-prose > * + * {
+  margin-top: 0.9em;
+}
+.blog-prose h2 {
+  font-family: var(--font-display), serif;
+  font-size: 1.45em;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.4em;
+}
+.blog-prose h3 {
+  font-family: var(--font-display), serif;
+  font-size: 1.18em;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.2em;
+}
+.blog-prose ul {
+  list-style: disc;
+  padding-left: 1.4em;
+}
+.blog-prose ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.blog-prose li + li {
+  margin-top: 0.3em;
+}
+.blog-prose li > ul,
+.blog-prose li > ol {
+  margin-top: 0.3em;
+}
+.blog-prose blockquote {
+  border-left: 3px solid rgb(var(--border));
+  padding-left: 1em;
+  color: rgb(var(--muted));
+  font-style: italic;
+}
+.blog-prose a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.blog-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+.blog-prose figure {
+  margin: 1.2em 0;
+}
+.blog-prose .ProseMirror-selectednode {
+  outline: 2px solid rgb(var(--info));
+  outline-offset: 2px;
+}
+.blog-prose.ProseMirror:focus {
+  outline: none;
+}

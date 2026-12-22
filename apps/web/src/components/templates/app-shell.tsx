@@ -29,6 +29,7 @@ import {
   History,
   Menu,
   ListChecks,
+  Newspaper,
   type LucideIcon,
 } from "lucide-react";
 import { formatPersonName, personInitials } from "@school/types";
@@ -45,10 +46,13 @@ import {
 import { NotificationBell } from "../organisms/notification-bell";
 import { cn } from "../../lib/cn";
 import type { CurrentUser } from "../../lib/use-current-user";
+import { useBlogViewer, type BlogViewer } from "../../lib/blog";
 
 interface NavContext {
   isAdmin: boolean;
   user: CurrentUser;
+  // Blog roles (editor, writer) aren't JWT roles, so they come from /blog/me.
+  blog: BlogViewer | null;
 }
 
 interface NavItem {
@@ -59,6 +63,10 @@ interface NavItem {
   // For rules broader than "admin only" (e.g. Admin or an active Registrar
   // assignment) — checked in addition to adminOnly, not instead of it.
   visible?: (ctx: NavContext) => boolean;
+  // A count shown beside the label (e.g. posts waiting on this user).
+  count?: (ctx: NavContext) => number;
+  // Also highlighted on its sub-pages (/editorial/posts/:id).
+  matchPrefix?: boolean;
 }
 
 const NAV_SECTIONS: { eyebrow: string; items: NavItem[] }[] = [
@@ -80,6 +88,17 @@ const NAV_SECTIONS: { eyebrow: string; items: NavItem[] }[] = [
           ["REGISTRAR", "PRINCIPAL", "HEADTEACHER", "VICE_PRINCIPAL"].some((t) =>
             user.assignmentTypes.includes(t),
           ),
+      },
+      {
+        // PRD §6.10: only people taking part in the blog (Admins, the
+        // Principal tier, editors and commissioned writers). /editorial,
+        // because /blog is the public site.
+        href: "/editorial",
+        label: "Blog",
+        icon: Newspaper,
+        visible: ({ blog }) => blog?.isParticipant ?? false,
+        count: ({ blog }) => blog?.waitingCount ?? 0,
+        matchPrefix: true,
       },
     ],
   },
@@ -302,12 +321,14 @@ const NAV_SECTIONS: { eyebrow: string; items: NavItem[] }[] = [
 function NavSections({
   isAdmin,
   user,
+  blog,
   pathname,
   alwaysShowLabels,
   onNavigate,
 }: {
   isAdmin: boolean;
   user: CurrentUser;
+  blog: BlogViewer | null;
   pathname: string;
   alwaysShowLabels: boolean;
   onNavigate?: () => void;
@@ -324,7 +345,7 @@ function NavSections({
       {NAV_SECTIONS.map((section) => {
         const items = section.items.filter((item) => {
           if (item.adminOnly && !isAdmin) return false;
-          if (item.visible && !item.visible({ isAdmin, user })) return false;
+          if (item.visible && !item.visible({ isAdmin, user, blog })) return false;
           return true;
         });
         if (items.length === 0) return null;
@@ -332,8 +353,9 @@ function NavSections({
           <div key={section.eyebrow}>
             <div className={eyebrowClass}>{section.eyebrow}</div>
             {items.map((item) => {
-              const active = pathname === item.href;
+              const active = pathname === item.href || (item.matchPrefix === true && pathname.startsWith(`${item.href}/`));
               const Icon = item.icon;
+              const count = item.count?.({ isAdmin, user, blog }) ?? 0;
               return (
                 <Link
                   key={item.href}
@@ -348,6 +370,17 @@ function NavSections({
                 >
                   <Icon className="h-4 w-4 flex-none opacity-80" />
                   <span className={labelClass}>{item.label}</span>
+                  {count > 0 && (
+                    <span
+                      className={cn(
+                        "ml-auto rounded-full bg-primary-foreground/20 px-1.5 font-mono text-[10px] leading-4",
+                        !alwaysShowLabels && "opacity-0 transition-opacity duration-150 group-hover:opacity-100",
+                      )}
+                      aria-label={`${count} waiting`}
+                    >
+                      {count}
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -371,6 +404,7 @@ export function AppShell({
   const isAdmin =
     user.roles.includes("SUPER_ADMIN") || user.roles.includes("ADMIN");
   const initials = personInitials(user);
+  const { viewer: blog } = useBlogViewer();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   // Closing on route change covers both a nav-link tap (already handled by
@@ -402,7 +436,7 @@ export function AppShell({
           </div>
         </Link>
 
-        <NavSections isAdmin={isAdmin} user={user} pathname={pathname} alwaysShowLabels={false} />
+        <NavSections isAdmin={isAdmin} user={user} blog={blog} pathname={pathname} alwaysShowLabels={false} />
 
         <div className="mt-auto whitespace-nowrap border-t border-primary-foreground/15 pt-3.5 text-[11px] leading-relaxed opacity-0 transition-opacity duration-150 group-hover:opacity-55">
           Single-tenant deployment
@@ -429,6 +463,7 @@ export function AppShell({
             <NavSections
               isAdmin={isAdmin}
               user={user}
+              blog={blog}
               pathname={pathname}
               alwaysShowLabels
               onNavigate={() => setMobileNavOpen(false)}

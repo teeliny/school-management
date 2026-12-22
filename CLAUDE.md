@@ -88,7 +88,7 @@ infra/docker/              Per-app Dockerfiles
 
 - **Prisma client generation must happen after `COPY . .`** in every Dockerfile — `@prisma/client`'s postinstall runs `prisma generate` before the schema file exists in the build context otherwise, producing an empty client (`Module has no exported member 'X'` errors for every model). See `infra/docker/api.Dockerfile` for the working pattern (explicit `prisma generate --schema prisma/schema.prisma` step in the build stage, with a dummy `DATABASE_URL` — generate doesn't connect to the DB).
 - `node:*-slim` images need `apt-get install openssl` in the base stage or Prisma picks the wrong engine binary and warns/fails at runtime.
-- Jest configs across `api`/`worker` use `passWithNoTests: true` — an app with zero spec files should not fail the root `pnpm test`.
+- Jest configs across `api`/`worker`/`web` use `passWithNoTests: true` — an app with zero spec files should not fail the root `pnpm test`. The web app's Jest (`apps/web/jest.config.js`) is node-only, for DOM-free logic such as the blog editor's schema; components aren't unit-tested.
 
 ## Environment
 

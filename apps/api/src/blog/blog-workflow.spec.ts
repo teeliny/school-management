@@ -9,6 +9,7 @@ import {
   canCancelCommissionAt,
   contentEditMode,
   eventAction,
+  isWaitingOn,
   postHasContent,
   postHasImages,
   slugify,
@@ -311,6 +312,44 @@ describe("blog workflow (PRD §6.10)", () => {
     expect(canCancelCommissionAt(BlogPostStage.DRAFT)).toBe(true);
     expect(canCancelCommissionAt(BlogPostStage.IN_EDITORIAL_REVIEW)).toBe(true);
     expect(canCancelCommissionAt(BlogPostStage.AWAITING_PRINCIPAL)).toBe(false);
+  });
+
+  describe('"waiting for you" (FR10.15)', () => {
+    const waiting = (c: BlogPostContext, now = NOW) =>
+      [WRITER, STUDENT_WRITER, LEAD, OTHER_EDITOR, PRINCIPAL, VP, ADMIN, SUPER, OUTSIDER]
+        .filter((a) => isWaitingOn(a, c, now))
+        .map((a) => a.userId);
+
+    it("a draft waits on its writers while the window is open, and on no one after", () => {
+      expect(waiting(ctx())).toEqual(["writer", "student"]);
+      expect(waiting(ctx({ stage: BlogPostStage.CHANGES_REQUESTED }))).toEqual(["writer", "student"]);
+      expect(waiting(ctx(), new Date("2026-12-24T10:00:00Z"))).toEqual([]);
+      expect(waiting(ctx({}, { inactiveStudentWriterUserIds: ["student"] }))).toEqual(["writer"]);
+      expect(waiting(ctx({}, { status: BlogCommissionStatus.CANCELLED }))).toEqual([]);
+    });
+
+    it("editorial review waits on the lead editor only", () => {
+      expect(waiting(ctx({ stage: BlogPostStage.IN_EDITORIAL_REVIEW }))).toEqual(["lead"]);
+    });
+
+    it("the Principal stage waits on the Principal tier, except the editor who signed it off", () => {
+      expect(waiting(ctx({ stage: BlogPostStage.AWAITING_PRINCIPAL }))).toEqual(["principal", "vp"]);
+      expect(waiting(ctx({ stage: BlogPostStage.AWAITING_PRINCIPAL, signedOffByUserId: "vp" }))).toEqual(["principal"]);
+    });
+
+    it("the Admin stage waits on the Admins and the Super-Admin", () => {
+      expect(waiting(ctx({ stage: BlogPostStage.AWAITING_ADMIN }))).toEqual(["admin", "super"]);
+    });
+
+    it("scheduled, published, rejected and archived posts wait on no one", () => {
+      for (const stage of [BlogPostStage.SCHEDULED, BlogPostStage.PUBLISHED, BlogPostStage.REJECTED, BlogPostStage.ARCHIVED]) {
+        expect(waiting(ctx({ stage }))).toEqual([]);
+      }
+    });
+
+    it("a direct Super-Admin draft waits on no one", () => {
+      expect(waiting({ ...ctx(), commission: null })).toEqual([]);
+    });
   });
 
   describe("helpers", () => {
