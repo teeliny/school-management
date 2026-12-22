@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { BLOG_MEDIA_CACHE_TAG, blogMediaCacheTag } from "../../../lib/blog-cache";
+import { BLOG_MEDIA_CACHE_TAG, blogMediaCacheTag } from "@school/types";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 const HOUR_SECONDS = 60 * 60;
@@ -9,7 +9,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Images on the public blog (PRD FR10.14). The API only returns bytes for an
  * image that's part of a live post right now, so drafts' images are never
  * reachable here, and the public site never sees a storage URL. Cached for an
- * hour; step 6's revalidation clears the tags when a post is archived or edited.
+ * hour; POST /api/revalidate clears the tags when a post is archived or edited.
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ mediaId: string }> }) {
   const { mediaId } = await params;

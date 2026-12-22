@@ -1,8 +1,9 @@
 import { Logger, OnModuleInit } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import type { Job, Queue } from "bullmq";
 import { BlogPostEventAction, BlogPostStage } from "@prisma/client";
-import { QUEUE_NAMES } from "@school/types";
+import { QUEUE_NAMES, requestBlogRevalidation } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 
 // A post goes live at most this long after its publishAt. One sweep instead
@@ -25,6 +26,7 @@ export class BlogSweepProcessor extends WorkerHost implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     @InjectQueue(QUEUE_NAMES.BLOG_SWEEP) private readonly sweepQueue: Queue,
+    private readonly config: ConfigService,
   ) {
     super();
   }
@@ -48,25 +50,44 @@ export class BlogSweepProcessor extends WorkerHost implements OnModuleInit {
     });
 
     const published: string[] = [];
+    const slugs: string[] = [];
     for (const { id } of due) {
       try {
-        if (await this.publishOne(id, now)) published.push(id);
+        const slug = await this.publishOne(id, now);
+        if (slug !== false) {
+          published.push(id);
+          if (slug) slugs.push(slug);
+        }
       } catch (error) {
         this.logger.error(`Failed to publish scheduled blog post ${id}: ${String(error)}`);
       }
     }
-    // Phase 9 step 6 hooks in here: revalidate the public pages for `published`.
+    await this.revalidate(slugs);
     return published;
   }
 
-  private publishOne(id: string, now: Date): Promise<boolean> {
+  /** FR10.9: after the commits, so the web app re-reads the now-live posts. Never throws. */
+  private async revalidate(slugs: string[]) {
+    if (slugs.length === 0) return;
+    const result = await requestBlogRevalidation({
+      webBaseUrl: this.config.get<string>("WEB_BASE_URL"),
+      secret: this.config.get<string>("BLOG_REVALIDATE_SECRET"),
+      slugs,
+    });
+    if (!result.ok && !("skipped" in result)) {
+      this.logger.warn(`Blog revalidation failed for ${slugs.join(", ")}: ${result.error}`);
+    }
+  }
+
+  /** The post's slug if it was published by this call (null if it has none), false if skipped. */
+  private publishOne(id: string, now: Date): Promise<string | null | false> {
     return this.prisma.$transaction(async (tx) => {
       // Same lock the API takes for every stage change, so an Admin pulling
       // the post back at this exact moment can't interleave with us.
       await tx.$queryRaw`SELECT id FROM blog_posts WHERE id = ${id} FOR UPDATE`;
       const post = await tx.blogPost.findUnique({
         where: { id },
-        select: { stage: true, publishAt: true, publishedAt: true },
+        select: { stage: true, publishAt: true, publishedAt: true, slug: true },
       });
       // Re-checked under the lock: it may have been pulled back or rescheduled since the query above.
       if (!post || post.stage !== BlogPostStage.SCHEDULED || !post.publishAt || post.publishAt > now) return false;
@@ -92,7 +113,7 @@ export class BlogSweepProcessor extends WorkerHost implements OnModuleInit {
           createdAt: now,
         },
       });
-      return true;
+      return post.slug;
     });
   }
 }

@@ -25,6 +25,7 @@ import { Audited } from "../audit/audited.decorator";
 import type { AuditRequestOverrides } from "../audit/audit.interceptor";
 import { BlogAccessService, type BlogPostWithContext } from "./blog-access";
 import { BlogMediaService } from "./blog-media";
+import { BlogRevalidationService } from "./blog-revalidation";
 import {
   type BlogActor,
   type BlogPostContext,
@@ -73,6 +74,7 @@ export class BlogPostService {
     private readonly prisma: PrismaService,
     private readonly access: BlogAccessService,
     private readonly media: BlogMediaService,
+    private readonly revalidation: BlogRevalidationService,
   ) {}
 
   async findAll(user: RequestUser, filter: { stage?: BlogPostStage }) {
@@ -125,6 +127,7 @@ export class BlogPostService {
       dto.title !== undefined || dto.excerpt !== undefined || dto.body !== undefined || dto.coverMediaId !== undefined;
     if (!touchesContent && dto.slug === undefined) throw new BadRequestException("Nothing to update");
 
+    let liveSlug: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       await this.lockPost(tx, id);
       const post = await this.access.loadPost(id, tx);
@@ -174,9 +177,11 @@ export class BlogPostService {
             revisionId: revision.id,
           },
         });
-        // Phase 9 step 6 hooks in here: revalidate the public page.
+        liveSlug = updated.slug;
       }
     });
+    // After commit, so the web app re-reads the edited version.
+    if (liveSlug) this.revalidation.revalidate([liveSlug]);
     return this.findOne(id, user);
   }
 
@@ -186,6 +191,8 @@ export class BlogPostService {
     const note = input.note?.trim() || null;
     if (NOTE_REQUIRED.includes(action) && !note) throw new BadRequestException("A note is required");
 
+    // Set when this change alters what the public site shows (FR10.9).
+    let publicSlug: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       await this.lockPost(tx, id);
       const post = await this.access.loadPost(id, tx);
@@ -247,7 +254,9 @@ export class BlogPostService {
           if (post.commission) {
             await tx.blogCommission.update({ where: { id: post.commission.id }, data: { status: BlogCommissionStatus.CLOSED } });
           }
-          // Phase 9 steps 5–6 hook in here: schedule the go-live job / revalidate.
+          // A SCHEDULED post goes live later, via the worker's blog-sweep,
+          // which revalidates then.
+          if (to === BlogPostStage.PUBLISHED) publicSlug = (data.slug as string | undefined) ?? post.slug;
           break;
         }
 
@@ -270,7 +279,7 @@ export class BlogPostService {
 
         case "archive":
           data.archivedAt = now;
-          // Phase 9 step 6 hooks in here: revalidate so it leaves the public site.
+          publicSlug = post.slug;
           break;
       }
 
@@ -285,6 +294,7 @@ export class BlogPostService {
       // Phase 9 step 7 hooks in here: notify whoever acts next.
     });
 
+    if (publicSlug) this.revalidation.revalidate([publicSlug]);
     return this.findOne(id, user);
   }
 

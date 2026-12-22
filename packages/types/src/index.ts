@@ -21,3 +21,4 @@ export * from "./assessment-progress";
 // gateway symbols from "@school/types/payment-gateways" instead.
 export * from "./report-comment-suggestions";
 export * from "./blog-content";
+export * from "./blog-revalidation";

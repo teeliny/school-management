@@ -15,10 +15,11 @@ function buildPrismaMock() {
   return mock;
 }
 
-function build() {
+function build(env: Record<string, string> = {}) {
   const prisma = buildPrismaMock();
   const queue = { add: jest.fn() };
-  const processor = new BlogSweepProcessor(prisma as never, queue as never);
+  const config = { get: (key: string) => env[key] };
+  const processor = new BlogSweepProcessor(prisma as never, queue as never, config as never);
   return { prisma, queue, processor };
 }
 
@@ -91,5 +92,45 @@ describe("BlogSweepProcessor (PRD FR10.6)", () => {
       return { stage: BlogPostStage.SCHEDULED, publishAt: SCHEDULED_FOR, publishedAt: null };
     });
     await expect(processor.publishDueScheduledPosts(NOW)).resolves.toEqual(["good"]);
+  });
+
+  describe("revalidation (FR10.9)", () => {
+    const fetchMock = jest.fn();
+    beforeEach(() => {
+      fetchMock.mockReset().mockResolvedValue({ ok: true, status: 200 });
+      global.fetch = fetchMock as never;
+    });
+
+    it("asks the web app once, after publishing, for every post it published", async () => {
+      const { processor, prisma } = build({ WEB_BASE_URL: "https://school.example/", BLOG_REVALIDATE_SECRET: "s3cret" });
+      prisma.blogPost.findMany.mockResolvedValue([{ id: "p1" }, { id: "p2" }]);
+      prisma.blogPost.findUnique
+        .mockResolvedValueOnce({ stage: BlogPostStage.SCHEDULED, publishAt: SCHEDULED_FOR, publishedAt: null, slug: "sports-day" })
+        .mockResolvedValueOnce({ stage: BlogPostStage.SCHEDULED, publishAt: SCHEDULED_FOR, publishedAt: null, slug: "open-day" });
+      await processor.publishDueScheduledPosts(NOW);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe("https://school.example/api/revalidate");
+      expect(init.headers.Authorization).toBe("Bearer s3cret");
+      expect(JSON.parse(init.body)).toEqual({ slugs: ["sports-day", "open-day"] });
+    });
+
+    it("doesn't call out when nothing was published, or when it isn't configured", async () => {
+      const { processor } = build({ WEB_BASE_URL: "https://school.example", BLOG_REVALIDATE_SECRET: "s3cret" });
+      await processor.publishDueScheduledPosts(NOW);
+      const unconfigured = build();
+      unconfigured.prisma.blogPost.findMany.mockResolvedValue([{ id: "p1" }]);
+      unconfigured.prisma.blogPost.findUnique.mockResolvedValue({ stage: BlogPostStage.SCHEDULED, publishAt: SCHEDULED_FOR, publishedAt: null, slug: "x" });
+      await expect(unconfigured.processor.publishDueScheduledPosts(NOW)).resolves.toEqual(["p1"]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("still reports the post as published when the web app is down", async () => {
+      fetchMock.mockRejectedValue(new Error("ECONNREFUSED"));
+      const { processor, prisma } = build({ WEB_BASE_URL: "https://school.example", BLOG_REVALIDATE_SECRET: "s3cret" });
+      prisma.blogPost.findMany.mockResolvedValue([{ id: "p1" }]);
+      prisma.blogPost.findUnique.mockResolvedValue({ stage: BlogPostStage.SCHEDULED, publishAt: SCHEDULED_FOR, publishedAt: null, slug: "x" });
+      await expect(processor.publishDueScheduledPosts(NOW)).resolves.toEqual(["p1"]);
+    });
   });
 });

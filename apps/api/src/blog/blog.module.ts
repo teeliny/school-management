@@ -5,6 +5,7 @@ import { BlogCommissionController, BlogCommissionService } from "./blog-commissi
 import { BlogPostController, BlogPostService } from "./blog-post";
 import { BlogPublicController, BlogPublicService } from "./blog-public";
 import { BlogMediaController, BlogMediaService, BlogPublicMediaController } from "./blog-media";
+import { BlogRevalidationService } from "./blog-revalidation";
 
 // PRD §3.12/§6.10, BUILD_PLAN Phase 9. Self-contained: nothing outside this
 // module reads blog tables.
@@ -24,6 +25,7 @@ import { BlogMediaController, BlogMediaService, BlogPublicMediaController } from
     BlogPostService,
     BlogMediaService,
     BlogPublicService,
+    BlogRevalidationService,
   ],
 })
 export class BlogModule {}
