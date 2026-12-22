@@ -21,6 +21,7 @@ import { InvoiceOverdueSweepModule } from "./invoice-overdue-sweep/invoice-overd
 import { SchedulingSolveDispatchModule } from "./scheduling-solve-dispatch/scheduling-solve-dispatch.module";
 import { SchedulingTimeoutSweepModule } from "./scheduling-timeout-sweep/scheduling-timeout-sweep.module";
 import { AuditLogRetentionModule } from "./audit-log-retention/audit-log-retention.module";
+import { BlogSweepModule } from "./blog-sweep/blog-sweep.module";
 
 // instrument.ts (imported first in main.ts, before this module) already
 // loaded .env by the time this decorator evaluates — see
@@ -85,6 +86,7 @@ const sentryEnabled = Boolean(process.env.SENTRY_DSN);
     SchedulingSolveDispatchModule,
     SchedulingTimeoutSweepModule,
     AuditLogRetentionModule,
+    BlogSweepModule,
     HealthModule,
     MetricsModule,
   ],

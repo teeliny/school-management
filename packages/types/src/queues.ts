@@ -15,6 +15,9 @@ export const QUEUE_NAMES = {
   SCHEDULING_SOLVE_DISPATCH: "scheduling-solve-dispatch",
   SCHEDULING_TIMEOUT_SWEEP: "scheduling-timeout-sweep",
   AUDIT_LOG_RETENTION: "audit-log-retention",
+  // PRD §6.10 (Phase 9): repeatable, no payload. Publishes SCHEDULED blog posts
+  // whose publishAt has passed; Phase 9 step 7 adds the reminders to it.
+  BLOG_SWEEP: "blog-sweep",
 } as const;
 
 export interface ReportCardGenerationJob {
