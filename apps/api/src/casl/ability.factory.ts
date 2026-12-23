@@ -73,6 +73,8 @@ export type Subject =
   // No branch grants this: only SUPER_ADMIN's "manage all" reaches it (same
   // trick as AuditLog). Publishing a post without the approval stages.
   | "BlogPostBypass"
+  // The public website's scrolling announcement banner: Admin/Super-Admin.
+  | "Announcement"
   // No branch below grants this explicitly — only reachable via
   // SUPER_ADMIN's "manage all" above, same as SchoolProfile. Backs the
   // AuditLogController read endpoint (audit/audit-log.ts).
@@ -133,6 +135,9 @@ export class AbilityFactory {
 
       // PRD §6.10 FR10.6/FR10.10: the blog's final approval stage.
       can("manage", "BlogPost");
+
+      // The public website's announcement banner (resumption dates etc.).
+      can("manage", "Announcement");
 
       // PRD §3.6/§5: Admin/Super-Admin configures the skills list and report
       // windows, and can rate skills / write any comment as override outside

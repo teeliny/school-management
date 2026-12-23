@@ -2746,3 +2746,33 @@ model BlogMedia {
   @@index([postId])
   @@map("blog_media")
 }
+
+// A message in the scrolling banner above the public website's header (e.g.
+// "Second term resumes on Monday, 11 January 2027"). Admin/Super-Admin
+// manage them on the in-app Announcements page; who changed what is in the
+// audit log. Dates are calendar days in the school's time zone
+// (Africa/Lagos): the banner shows an announcement from `showFrom` through
+// `showUntil` inclusive, so it disappears by itself the day after
+// `showUntil`, with no one having to remember to take it down.
+model Announcement {
+  id        String    @id @default(uuid())
+  message   String
+  // The chip's small eyebrow word, e.g. "Resumes" (or "Notice").
+  label     String
+  // The chip's date, shown as "11 JAN". Without one, the chip shows only
+  // the label.
+  eventDate DateTime? @db.Date
+  // Optional link after the message: a site path ("/admissions") or an
+  // https URL.
+  linkUrl   String?
+  linkLabel String?
+  showFrom  DateTime  @db.Date
+  showUntil DateTime  @db.Date
+  // Off = hidden from the site without deleting it.
+  isEnabled Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([showUntil])
+  @@map("announcements")
+}

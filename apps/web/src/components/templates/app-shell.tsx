@@ -30,6 +30,7 @@ import {
   Menu,
   ListChecks,
   Newspaper,
+  Megaphone,
   type LucideIcon,
 } from "lucide-react";
 import { formatPersonName, personInitials } from "@school/types";
@@ -99,6 +100,14 @@ const NAV_SECTIONS: { eyebrow: string; items: NavItem[] }[] = [
         visible: ({ blog }) => blog?.isParticipant ?? false,
         count: ({ blog }) => blog?.waitingCount ?? 0,
         matchPrefix: true,
+      },
+      {
+        // The public website's scrolling banner (resumption dates etc.).
+        // Matches the API's "manage Announcement" grant.
+        href: "/announcements",
+        label: "Announcements",
+        icon: Megaphone,
+        visible: ({ isAdmin }) => isAdmin,
       },
     ],
   },

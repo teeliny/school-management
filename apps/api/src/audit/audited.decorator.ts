@@ -13,6 +13,7 @@ export type AuditModelKey =
   | "blogEditorAssignment"
   | "blogCommission"
   | "blogPost"
+  | "announcement"
   | "feeStructure"
   | "payment"
   | "discountRequest"

@@ -8,6 +8,8 @@ import { Button } from "../atoms/button";
 import { ThemeToggle } from "../molecules/theme-toggle";
 import { cn } from "../../lib/cn";
 import { siteContent } from "../../lib/site-content";
+import type { PublicAnnouncement } from "@school/types";
+import { AnnouncementBanner } from "../molecules/announcement-banner";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
@@ -21,14 +23,19 @@ const NAV_LINKS = [
 export function PublicLayout({
   children,
   isLoggedIn = false,
+  announcements = [],
 }: {
   children: ReactNode;
   isLoggedIn?: boolean;
+  /** Today's, already filtered; the banner is left out when there are none. */
+  announcements?: PublicAnnouncement[];
 }) {
   const pathname = usePathname();
 
   return (
     <div className="min-h-screen">
+      {/* Above the sticky header, so it scrolls away and the nav stays. */}
+      {announcements.length > 0 && <AnnouncementBanner announcements={announcements} />}
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5">
           <Link href="/" className="flex items-center gap-2.5">

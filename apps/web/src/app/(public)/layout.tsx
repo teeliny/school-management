@@ -5,6 +5,8 @@ import { PublicLayout } from "../../components/templates/public-layout";
 import { siteContent } from "../../lib/site-content";
 import { SITE_URL } from "../../lib/site-url";
 import { ACCESS_COOKIE } from "../../lib/server-cookies";
+import { fetchPublicAnnouncements } from "../../lib/public-announcements";
+import { currentAnnouncements } from "@school/types";
 
 // The marketing site is the one part of this app meant to be publicly
 // indexed — overrides the app-wide noindex default in the root layout.
@@ -37,11 +39,13 @@ export default async function PublicRouteLayout({ children }: { children: ReactN
   // other protected page already has.
   const cookieStore = await cookies();
   const isLoggedIn = Boolean(cookieStore.get(ACCESS_COOKIE)?.value);
+  // Filtered to today (Lagos) on every request, since the fetch is cached.
+  const announcements = currentAnnouncements(await fetchPublicAnnouncements());
 
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schoolJsonLd) }} />
-      <PublicLayout isLoggedIn={isLoggedIn}>{children}</PublicLayout>
+      <PublicLayout isLoggedIn={isLoggedIn} announcements={announcements}>{children}</PublicLayout>
     </>
   );
 }

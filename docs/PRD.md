@@ -694,6 +694,16 @@ The tables below specify format and rationale per stat, by role. Roles/titles ma
 - FR10.16: **Notifications** (in-app by default, customisable like any template): `BLOG_COMMISSIONED` (writers), `BLOG_WINDOW_CLOSING` (writers, 24 hours before the deadline), `BLOG_SUBMITTED` (editors), `BLOG_SIGNED_OFF` (Principals/Headteachers/Vice Principals), `BLOG_PRINCIPAL_APPROVED` (Admins), `BLOG_CHANGES_REQUESTED` and `BLOG_REJECTED` (writers and editors), `BLOG_PUBLISHED` (all participants), and `BLOG_STAGE_REMINDER` to whoever must act next when a post has sat at the same review stage for 3 days (configurable).
 - FR10.17: **Audit.** Every stage change, edit after publishing, editor assignment and bypass goes through `@Audited`.
 
+### 6.11 Website Announcements (added 2026-12-23)
+
+A scrolling banner above the public website's header for short notices such as the resumption date.
+
+- FR11.1: **Who.** Admins and the Super-Admin create, edit, switch off and delete announcements on the in-app Announcements page (CASL `manage Announcement`). Every write goes through `@Audited`.
+- FR11.2: **Content.** A message (up to 240 characters), a chip label (up to 16, e.g. "Resumes"), an optional chip date shown as "11 JAN", and an optional link (a path on the site or an `https://` address, with its own words).
+- FR11.3: **When.** Each announcement has a first and last day to show, as school days in Africa/Lagos. It shows from the first day through the last and disappears by itself the next day; nobody has to take it down. Switching it off hides it without deleting it.
+- FR11.4: **Display.** The banner appears on every public page when at least one announcement is live, and not at all otherwise. Several live announcements take turns, soonest-ending first. It pauses on hover, while its link has keyboard focus and with a pause button, and doesn't move for visitors who ask for reduced motion.
+- FR11.5: **Freshness.** A change shows on the website at once, through the same on-demand revalidation as the blog (FR10.9); the website never waits more than a few seconds for the API, and shows no banner if the API can't be reached.
+
 ---
 
 ## 7. Non-Functional Requirements

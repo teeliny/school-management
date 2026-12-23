@@ -35,30 +35,55 @@ export type BlogRevalidationResult =
   | { ok: false; skipped: "not-configured" }
   | { ok: false; status?: number; error: string };
 
-/**
- * Asks the web app to drop its cached blog pages. Never throws: callers run
- * this after their transaction committed, and a failed revalidation must not
- * undo a publish. The pages then just refresh on their normal ISR interval.
- */
-export async function requestBlogRevalidation(opts: {
+/** The announcement banner's revalidation request (same route, same secret). */
+export interface AnnouncementsRevalidateRequest {
+  announcements: true;
+}
+
+export function isAnnouncementsRevalidateRequest(input: unknown): input is AnnouncementsRevalidateRequest {
+  return !!input && typeof input === "object" && (input as { announcements?: unknown }).announcements === true;
+}
+
+interface RevalidationTarget {
   webBaseUrl: string | undefined;
   secret: string | undefined;
-  slugs: string[];
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
-}): Promise<BlogRevalidationResult> {
+}
+
+async function postRevalidation(
+  opts: RevalidationTarget,
+  body: BlogRevalidateRequest | AnnouncementsRevalidateRequest,
+): Promise<BlogRevalidationResult> {
   if (!opts.webBaseUrl || !opts.secret) return { ok: false, skipped: "not-configured" };
-  const slugs = [...new Set(opts.slugs)].slice(0, BLOG_REVALIDATE_MAX_SLUGS);
   const doFetch = opts.fetchImpl ?? fetch;
   try {
     const res = await doFetch(`${opts.webBaseUrl.replace(/\/+$/, "")}${BLOG_REVALIDATE_PATH}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${opts.secret}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ slugs } satisfies BlogRevalidateRequest),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(opts.timeoutMs ?? 5_000),
     });
     return res.ok ? { ok: true } : { ok: false, status: res.status, error: `HTTP ${res.status}` };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/**
+ * Asks the web app to drop its cached blog pages. Never throws: callers run
+ * this after their transaction committed, and a failed revalidation must not
+ * undo a publish. The pages then just refresh on their normal ISR interval.
+ */
+export function requestBlogRevalidation(opts: RevalidationTarget & { slugs: string[] }): Promise<BlogRevalidationResult> {
+  const slugs = [...new Set(opts.slugs)].slice(0, BLOG_REVALIDATE_MAX_SLUGS);
+  return postRevalidation(opts, { slugs });
+}
+
+/**
+ * Asks the web app to refetch the announcement banner. Never throws, like
+ * the blog's: the banner then catches up on its cache interval.
+ */
+export function requestAnnouncementsRevalidation(opts: RevalidationTarget): Promise<BlogRevalidationResult> {
+  return postRevalidation(opts, { announcements: true });
 }

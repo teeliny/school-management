@@ -152,3 +152,34 @@ input[type="password"]::-ms-clear {
 .blog-prose.ProseMirror:focus {
   outline: none;
 }
+
+/* The public site's announcement banner (components/molecules/
+   announcement-banner.tsx). The track holds the message twice, so sliding
+   it left by half loops seamlessly. Its duration is set inline from the
+   measured width. Paused on hover or with the pause button. */
+@keyframes announcement-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.announcement-track {
+  animation: announcement-scroll 30s linear infinite;
+}
+.announcement-banner:hover .announcement-track,
+.announcement-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+/* Also while the link has keyboard focus. Only the link: the pause button
+   keeps focus after a click, so :focus-within left Play doing nothing. Its
+   own rule, so a browser without :has() still applies the one above. */
+.announcement-banner:has(a:focus-visible) .announcement-track {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .announcement-track {
+    animation: none;
+  }
+}
