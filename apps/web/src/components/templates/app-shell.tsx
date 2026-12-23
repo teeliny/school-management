@@ -36,6 +36,7 @@ import {
 import { formatPersonName, personInitials } from "@school/types";
 import { CrestBadge } from "../atoms/crest-badge";
 import { ThemeToggle } from "../molecules/theme-toggle";
+import { SiteAnnouncementBanner } from "../organisms/site-announcement-banner";
 import { siteContent } from "../../lib/site-content";
 import {
   DropdownMenu,
@@ -483,6 +484,11 @@ export function AppShell({
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
+
+      {/* Beside the rail, not under it: the rail is fixed full-height. */}
+      <div className="md:ml-[72px]">
+        <SiteAnnouncementBanner placement="app" />
+      </div>
 
       <main className="max-w-full px-5 pb-14 pt-5 sm:px-8 sm:pt-6 md:ml-[72px]">
         <div className="mb-5 flex items-center justify-between gap-3 md:justify-end">

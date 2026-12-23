@@ -22,12 +22,19 @@ const subscribeMotion = (onChange: () => void) => {
 const getReducedMotion = () => window.matchMedia(REDUCED_MOTION).matches;
 const getServerReducedMotion = () => false;
 
-// Lines the chip's text up with the header's content column (max-w-6xl, px-5).
-const EDGE_PADDING_LEFT = "pl-[max(1.25rem,calc((100vw-72rem)/2+1.25rem))]";
-const EDGE_PADDING_RIGHT = "pr-[max(0.5rem,calc((100vw-72rem)/2+0.5rem))]";
+// Where the banner sits decides its side padding: on the public site it lines
+// the chip up with the header's content column (max-w-6xl, px-5); in the app
+// with the page content (AppShell's px-5 sm:px-8); in the form's preview box
+// it just keeps clear of the edges.
+const PADDING = {
+  site: ["pl-[max(1.25rem,calc((100vw-72rem)/2+1.25rem))]", "pr-[max(0.5rem,calc((100vw-72rem)/2+0.5rem))]"],
+  app: ["pl-5 sm:pl-8", "pr-2 sm:pr-5"],
+  preview: ["pl-4", "pr-1"],
+} as const;
+export type AnnouncementBannerPlacement = keyof typeof PADDING;
 
 /**
- * The public site's announcement banner ("date chip" design): a fixed navy
+ * The announcement banner shown on every page ("date chip" design): a fixed navy
  * chip on the left ("RESUMES / 11 JAN") and the message scrolling beside it.
  * Several announcements take turns, one full pass each. It pauses on hover,
  * while its link has keyboard focus, and with its pause button (WCAG 2.2.2), and doesn't
@@ -35,12 +42,12 @@ const EDGE_PADDING_RIGHT = "pr-[max(0.5rem,calc((100vw-72rem)/2+0.5rem))]";
  */
 export function AnnouncementBanner({
   announcements,
-  preview = false,
+  placement = "site",
 }: {
   announcements: PublicAnnouncement[];
-  /** Inside the in-app form: plain padding instead of lining up with the site's header. */
-  preview?: boolean;
+  placement?: AnnouncementBannerPlacement;
 }) {
+  const [padLeft, padRight] = PADDING[placement];
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [loopSeconds, setLoopSeconds] = useState<number | null>(null);
@@ -73,13 +80,13 @@ export function AnnouncementBanner({
 
   return (
     <section
-      aria-label={preview ? "Banner preview" : "School announcements"}
+      aria-label={placement === "preview" ? "Banner preview" : "School announcements"}
       className="announcement-banner flex min-h-14 items-stretch border-b border-border bg-background text-foreground"
     >
       <div
         className={cn(
           "flex flex-none flex-col justify-center bg-[#001B3A] py-2 pr-4 text-white dark:bg-card sm:pr-5",
-          preview ? "pl-4" : EDGE_PADDING_LEFT,
+          padLeft,
         )}
       >
         <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.14em] text-[#F7A033]">{current.label}</span>
@@ -117,7 +124,7 @@ export function AnnouncementBanner({
         </div>
       )}
 
-      <div className={cn("flex flex-none items-center gap-1 pl-2", preview ? "pr-1" : EDGE_PADDING_RIGHT)}>
+      <div className={cn("flex flex-none items-center gap-1 pl-2", padRight)}>
         {current.linkUrl && current.linkLabel && <AnnouncementLink href={current.linkUrl} label={current.linkLabel} />}
         {!reducedMotion && (
           <button

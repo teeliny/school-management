@@ -701,7 +701,7 @@ A scrolling banner above the public website's header for short notices such as t
 - FR11.1: **Who.** Admins and the Super-Admin create, edit, switch off and delete announcements on the in-app Announcements page (CASL `manage Announcement`). Every write goes through `@Audited`.
 - FR11.2: **Content.** A message (up to 240 characters), a chip label (up to 16, e.g. "Resumes"), an optional chip date shown as "11 JAN", and an optional link (a path on the site or an `https://` address, with its own words).
 - FR11.3: **When.** Each announcement has a first and last day to show, as school days in Africa/Lagos. It shows from the first day through the last and disappears by itself the next day; nobody has to take it down. Switching it off hides it without deleting it.
-- FR11.4: **Display.** The banner appears on every public page when at least one announcement is live, and not at all otherwise. Several live announcements take turns, soonest-ending first. It pauses on hover, while its link has keyboard focus and with a pause button, and doesn't move for visitors who ask for reduced motion.
+- FR11.4: **Display.** The banner appears on every page (the public site, the sign-in pages and every page in the app, logged in or not) when at least one announcement is live, and not at all otherwise. Several live announcements take turns, soonest-ending first. It pauses on hover, while its link has keyboard focus and with a pause button, and doesn't move for visitors who ask for reduced motion.
 - FR11.5: **Freshness.** A change shows on the website at once, through the same on-demand revalidation as the blog (FR10.9); the website never waits more than a few seconds for the API, and shows no banner if the API can't be reached.
 
 ---

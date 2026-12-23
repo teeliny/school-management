@@ -269,7 +269,7 @@ function AnnouncementForm({ existing, onClose, onDone }: { existing?: Announceme
         </DialogDescription>
 
         <div className="mt-4 overflow-hidden rounded-md border border-border">
-          <AnnouncementBanner announcements={[previewItem]} preview />
+          <AnnouncementBanner announcements={[previewItem]} placement="preview" />
         </div>
 
         <div className="mt-4 space-y-3">
