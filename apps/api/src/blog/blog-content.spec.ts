@@ -119,6 +119,25 @@ describe("blog body allowlist (FR10.13)", () => {
     expect(isSafeBlogHref("ftp://example.com")).toBe(false);
     expect(isSafeBlogHref("not a url")).toBe(false);
   });
+
+  it.each([
+    ["a backslash after the slash", "/\\evil.example"],
+    ["a backslash pair", "\\\\evil.example"],
+    ["a tab between the slashes", "/\t/evil.example"],
+    ["a newline between the slashes", "/\n/evil.example"],
+    ["a backslash in an https link", "https:\\\\evil.example"],
+    ["a control character in javascript:", "java\u0001script:alert(1)"],
+  ])("isSafeBlogHref refuses %s, which browsers open as another site", (_label, href) => {
+    expect(isSafeBlogHref(href)).toBe(false);
+  });
+
+  it("a stored body with such a link fails parsing, and the renderer drops the link but keeps its words", () => {
+    const body = doc(p(text("our site", [{ type: "link", attrs: { href: "/\\evil.example" } }])));
+    expect(parseBlogBody(body).ok).toBe(false);
+    const html = renderBlogBodyHtml(body as never, { imageSrc: () => "" });
+    expect(html).toContain("our site");
+    expect(html).not.toContain("evil.example");
+  });
 });
 
 describe("renderBlogBodyHtml", () => {

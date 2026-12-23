@@ -83,7 +83,8 @@ export function formatChipDate(key: string): string {
 /** A path on this site ("/admissions") or an https URL. Nothing else, and never protocol-relative. */
 export function isSafeAnnouncementHref(href: string): boolean {
   const value = href.trim();
-  if (!value || value.includes("\\")) return false;
+  // Backslashes and control characters: see isSafeBlogHref.
+  if (!value || /[\\\u0000-\u001F\u007F]/.test(value)) return false;
   if (value.startsWith("/")) return !value.startsWith("//");
   try {
     return new URL(value).protocol === "https:";

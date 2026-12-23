@@ -188,5 +188,7 @@ describe("announcement helpers (@school/types)", () => {
     expect(isSafeAnnouncementHref("//example.com")).toBe(false);
     expect(isSafeAnnouncementHref("/\\example.com")).toBe(false);
     expect(isSafeAnnouncementHref("data:text/html,x")).toBe(false);
+    expect(isSafeAnnouncementHref("/\t/example.com")).toBe(false);
+    expect(isSafeAnnouncementHref("/\n/example.com")).toBe(false);
   });
 });

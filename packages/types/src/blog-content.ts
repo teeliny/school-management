@@ -22,9 +22,15 @@ export const BLOG_BODY_MAX_BLOCKS = 600;
 
 const SAFE_PROTOCOLS = ["http:", "https:", "mailto:"];
 
+// Browsers read "\" as "/" in a URL and silently drop tabs and newlines, so
+// "/\evil.example" or "/<tab>/evil.example" opens another site, though it
+// starts with a single "/". No real link needs either.
+const UNSAFE_URL_CHARS = /[\\\u0000-\u001F\u007F]/;
+
 /** http(s)/mailto links, or a same-site path ("/admissions"). Never javascript:, data:, etc. */
 export function isSafeBlogHref(href: string): boolean {
   const value = href.trim();
+  if (UNSAFE_URL_CHARS.test(value)) return false;
   if (value.startsWith("/")) return !value.startsWith("//");
   try {
     return SAFE_PROTOCOLS.includes(new URL(value).protocol);
