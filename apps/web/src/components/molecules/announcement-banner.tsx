@@ -33,6 +33,11 @@ const PADDING = {
 } as const;
 export type AnnouncementBannerPlacement = keyof typeof PADDING;
 
+// Colours: the strip gets its own ground so it never blends into the header
+// below it (cream in light mode, the raised card navy in dark). The chip is
+// navy with an orange eyebrow in light mode and crest orange with navy text
+// in dark, where a navy chip vanished against the navy page.
+
 /**
  * The announcement banner shown on every page ("date chip" design): a fixed navy
  * chip on the left ("RESUMES / 11 JAN") and the message scrolling beside it.
@@ -81,22 +86,22 @@ export function AnnouncementBanner({
   return (
     <section
       aria-label={placement === "preview" ? "Banner preview" : "School announcements"}
-      className="announcement-banner flex min-h-14 items-stretch border-b border-border bg-background text-foreground"
+      className="announcement-banner flex min-h-14 items-stretch border-b border-border bg-[#F5EED4] text-foreground dark:bg-card"
     >
       <div
         className={cn(
-          "flex flex-none flex-col justify-center bg-[#001B3A] py-2 pr-4 text-white dark:bg-card sm:pr-5",
+          "flex flex-none flex-col justify-center bg-[#001B3A] py-2 pr-4 text-white dark:bg-[#F7A033] dark:text-[#001B3A] sm:pr-5",
           padLeft,
         )}
       >
-        <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.14em] text-[#F7A033]">{current.label}</span>
+        <span className="font-mono text-[9.5px] font-medium uppercase tracking-[0.14em] text-[#F7A033] dark:font-semibold dark:text-[#001B3A]">{current.label}</span>
         {current.eventDate && (
           <span className="font-mono text-[17px] font-semibold leading-tight">{formatChipDate(current.eventDate)}</span>
         )}
       </div>
       <div
         aria-hidden="true"
-        className="h-0 w-0 flex-none self-center border-y-[10px] border-l-[10px] border-y-transparent border-l-[#001B3A] dark:border-l-[rgb(var(--card))]"
+        className="h-0 w-0 flex-none self-center border-y-[10px] border-l-[10px] border-y-transparent border-l-[#001B3A] dark:border-l-[#F7A033]"
       />
 
       {reducedMotion ? (

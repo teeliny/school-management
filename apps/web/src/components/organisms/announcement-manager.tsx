@@ -139,8 +139,8 @@ export function AnnouncementManager() {
           const ended = status === "ENDED";
           return (
             <li key={a.id} className="flex flex-wrap items-start gap-3 py-3">
-              <div className="flex w-[74px] flex-none flex-col items-start rounded-md bg-[#001B3A] px-2.5 py-1.5 text-white dark:bg-card-inset">
-                <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-[#F7A033]">{a.label}</span>
+              <div className="flex w-[74px] flex-none flex-col items-start rounded-md bg-[#001B3A] px-2.5 py-1.5 text-white dark:bg-[#F7A033] dark:text-[#001B3A]">
+                <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-[#F7A033] dark:font-semibold dark:text-[#001B3A]">{a.label}</span>
                 {a.eventDate && <span className="font-mono text-[13px] font-semibold">{formatChipDate(toDateKey(a.eventDate))}</span>}
               </div>
               <div className="min-w-0 flex-1 basis-60">
