@@ -30,7 +30,8 @@ describe("TermService.create — carrying AssessmentComponent structure forward"
 
   it("copies the chronologically-preceding term's AssessmentComponent structure, resetting status and dropping dates", async () => {
     tx.term.findFirst.mockResolvedValue({ id: "term-prev", startDate: new Date("2026-09-01") });
-    tx.assessmentComponent.findMany.mockResolvedValue([
+    // First call reads the source term's structure, second the new term's (empty).
+    tx.assessmentComponent.findMany.mockResolvedValueOnce([
       {
         classLevelCategory: "JSS",
         type: AssessmentComponentType.CA,
@@ -44,6 +45,7 @@ describe("TermService.create — carrying AssessmentComponent structure forward"
         createdByUserId: "user-1",
       },
     ]);
+    tx.assessmentComponent.findMany.mockResolvedValueOnce([]);
 
     await service.create(dto);
 

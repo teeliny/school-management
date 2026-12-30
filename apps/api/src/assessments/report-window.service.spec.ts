@@ -10,8 +10,11 @@ function buildPrismaMock() {
       findUniqueOrThrow: jest.fn(),
       delete: jest.fn(),
     },
+    term: { findUniqueOrThrow: jest.fn() },
   };
 }
+
+const term = { name: "2ND TERM", startDate: new Date("2027-01-11"), endDate: new Date("2027-04-16") };
 
 describe("ReportWindowService", () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
@@ -23,7 +26,13 @@ describe("ReportWindowService", () => {
   });
 
   it("stamps createdByUserId from the acting user on create", async () => {
-    const dto = { termId: "term-1", classLevelId: "level-1", inputOpensAt: new Date(), inputClosesAt: new Date() };
+    const dto = {
+      termId: "term-1",
+      classLevelId: "level-1",
+      inputOpensAt: new Date("2027-03-30T07:00:00Z"),
+      inputClosesAt: new Date("2027-04-13T13:00:00Z"),
+    };
+    prisma.term.findUniqueOrThrow.mockResolvedValue(term);
     prisma.reportWindow.create.mockResolvedValue({ id: "window-1" });
 
     await service.create(dto, "user-1");

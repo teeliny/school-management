@@ -21,6 +21,7 @@ import {
 import { isStructureComplete } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { studentInTermWhere } from "../common/student-status-scope";
+import { assertNoDateProblems, componentDateProblems } from "../common/term-date-rules";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../casl/policies.guard";
 import { CheckPolicies } from "../casl/check-policies.decorator";
@@ -52,13 +53,29 @@ export class AssessmentComponentService {
     }
   }
 
-  create(dto: CreateAssessmentComponentDto, userId: string) {
+  /** Rejects dates that don't belong to the component's term — see term-date-rules.ts. */
+  private async assertDatesFitTerm(
+    termId: string,
+    dates: { inputOpensAt?: Date | null; inputClosesAt?: Date | null; publishAt?: Date | null },
+  ) {
+    const term = await this.prisma.term.findUniqueOrThrow({ where: { id: termId } });
+    assertNoDateProblems("This component", componentDateProblems(term, dates));
+  }
+
+  async create(dto: CreateAssessmentComponentDto, userId: string) {
+    await this.assertDatesFitTerm(dto.termId, dto);
     return this.prisma.assessmentComponent.create({
       data: { ...dto, createdByUserId: userId },
     });
   }
 
-  update(id: string, dto: UpdateAssessmentComponentDto) {
+  async update(id: string, dto: UpdateAssessmentComponentDto) {
+    const existing = await this.prisma.assessmentComponent.findUniqueOrThrow({ where: { id } });
+    await this.assertDatesFitTerm(dto.termId ?? existing.termId, {
+      inputOpensAt: dto.inputOpensAt !== undefined ? dto.inputOpensAt : existing.inputOpensAt,
+      inputClosesAt: dto.inputClosesAt !== undefined ? dto.inputClosesAt : existing.inputClosesAt,
+      publishAt: dto.publishAt !== undefined ? dto.publishAt : existing.publishAt,
+    });
     return this.prisma.assessmentComponent.update({ where: { id }, data: dto });
   }
 

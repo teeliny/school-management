@@ -136,3 +136,43 @@ describe("AssessmentComponentService.forcePublish (Admin override)", () => {
     expect(prisma.termReportCard.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe("AssessmentComponentService date guard (dates must belong to the component's term)", () => {
+  let prisma: ReturnType<typeof buildPrismaMock>;
+  let service: AssessmentComponentService;
+  const term = { name: "2ND TERM", startDate: new Date("2027-01-11"), endDate: new Date("2027-04-16") };
+  const base = { termId: "t2", classLevelCategory: "JSS" as never, type: "CA" as never, name: "1ST TEST", sequence: 1, maxScore: 10 };
+
+  beforeEach(() => {
+    prisma = buildPrismaMock();
+    service = new AssessmentComponentService(prisma as never);
+    prisma.term.findUniqueOrThrow.mockResolvedValue(term);
+  });
+
+  it("rejects creating a component with the previous term's dates", async () => {
+    await expect(
+      service.create(
+        { ...base, inputOpensAt: new Date("2026-09-14T05:00:00Z"), inputClosesAt: new Date("2026-10-22T11:00:00Z"), publishAt: new Date("2026-12-17T07:00:00Z") },
+        "user-1",
+      ),
+    ).rejects.toThrow(/before 2ND TERM starts/);
+    expect(prisma.assessmentComponent.create).not.toHaveBeenCalled();
+  });
+
+  it("allows creating one with no dates (copied structure, dates set later)", async () => {
+    await service.create(base, "user-1");
+    expect(prisma.assessmentComponent.create).toHaveBeenCalled();
+  });
+
+  it("checks an update against the dates it leaves unchanged", async () => {
+    prisma.assessmentComponent.findUniqueOrThrow.mockResolvedValue({
+      termId: "t2",
+      inputOpensAt: new Date("2027-01-10T23:00:00Z"),
+      inputClosesAt: new Date("2027-02-18T11:00:00Z"),
+      publishAt: new Date("2027-04-15T11:00:00Z"),
+    });
+    await expect(service.update("c1", { inputClosesAt: new Date("2027-01-05T11:00:00Z") })).rejects.toThrow(/closes before it opens/);
+    await service.update("c1", { inputClosesAt: new Date("2027-02-20T11:00:00Z") });
+    expect(prisma.assessmentComponent.update).toHaveBeenCalledTimes(1);
+  });
+});

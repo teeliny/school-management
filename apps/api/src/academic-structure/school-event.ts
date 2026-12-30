@@ -5,12 +5,20 @@ import { PoliciesGuard } from "../casl/policies.guard";
 import { CheckPolicies } from "../casl/check-policies.decorator";
 import { Audited } from "../audit/audited.decorator";
 import { CreateSchoolEventDto, UpdateSchoolEventDto } from "./dto/school-event.dto";
+import { assertNoDateProblems, eventDateProblems } from "../common/term-date-rules";
 
 @Injectable()
 export class SchoolEventService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(dto: CreateSchoolEventDto) {
+  /** Rejects an event that ends before it starts, or sits outside the term it's filed under. */
+  private async assertDatesValid(dates: { date: Date; endDate?: Date | null; termId?: string | null }) {
+    const term = dates.termId ? await this.prisma.term.findUniqueOrThrow({ where: { id: dates.termId } }) : null;
+    assertNoDateProblems("This event", eventDateProblems(term, dates));
+  }
+
+  async create(dto: CreateSchoolEventDto) {
+    await this.assertDatesValid(dto);
     return this.prisma.schoolEvent.create({ data: dto });
   }
 
@@ -22,7 +30,13 @@ export class SchoolEventService {
     return this.prisma.schoolEvent.findUniqueOrThrow({ where: { id } });
   }
 
-  update(id: string, dto: UpdateSchoolEventDto) {
+  async update(id: string, dto: UpdateSchoolEventDto) {
+    const existing = await this.prisma.schoolEvent.findUniqueOrThrow({ where: { id } });
+    await this.assertDatesValid({
+      date: dto.date ?? existing.date,
+      endDate: dto.endDate !== undefined ? dto.endDate : existing.endDate,
+      termId: dto.termId !== undefined ? dto.termId : existing.termId,
+    });
     return this.prisma.schoolEvent.update({ where: { id }, data: dto });
   }
 

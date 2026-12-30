@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { SchoolLogoController, SchoolProfileController, SchoolProfileService } from "./school-profile";
 import { AcademicSessionController, AcademicSessionService } from "./academic-session";
 import { TermController, TermService } from "./term";
+import { TermPreparationController, TermPreparationService } from "./term-preparation";
 import { ClassLevelController, ClassLevelService } from "./class-level";
 import { ClassArmController, ClassArmService } from "./class-arm";
 import { DepartmentController, DepartmentService } from "./department";
@@ -16,6 +17,7 @@ import { SubjectModule } from "../subjects/subject.module";
     SchoolLogoController,
     AcademicSessionController,
     TermController,
+    TermPreparationController,
     ClassLevelController,
     ClassArmController,
     DepartmentController,
@@ -26,6 +28,7 @@ import { SubjectModule } from "../subjects/subject.module";
     SchoolProfileService,
     AcademicSessionService,
     TermService,
+    TermPreparationService,
     ClassLevelService,
     ClassArmService,
     DepartmentService,

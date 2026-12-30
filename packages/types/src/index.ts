@@ -24,3 +24,4 @@ export * from "./blog-content";
 export * from "./blog-revalidation";
 export * from "./blog-notifications";
 export * from "./announcements";
+export * from "./term-preparation";
