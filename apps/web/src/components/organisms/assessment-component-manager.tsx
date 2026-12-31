@@ -130,6 +130,10 @@ export function AssessmentComponentManager({ terms }: { terms: TermOption[] }) {
     setError(null);
     setCopying(true);
     const failures: string[] = [];
+    // Dates belong to a term: copying a structure into another term starts
+    // its components with no dates (set them below), otherwise the old
+    // term's past dates would let the sweep open/close/publish them at once.
+    const sameTerm = structure.termId === termId;
     try {
       for (const source of structure.components) {
         try {
@@ -143,9 +147,9 @@ export function AssessmentComponentManager({ terms }: { terms: TermOption[] }) {
               name: source.name,
               sequence: source.sequence,
               maxScore: Number(source.maxScore),
-              inputOpensAt: source.inputOpensAt,
-              inputClosesAt: source.inputClosesAt,
-              publishAt: source.publishAt,
+              inputOpensAt: sameTerm ? source.inputOpensAt : null,
+              inputClosesAt: sameTerm ? source.inputClosesAt : null,
+              publishAt: sameTerm ? source.publishAt : null,
             },
           });
         } catch (err) {

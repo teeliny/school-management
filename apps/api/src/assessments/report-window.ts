@@ -19,16 +19,32 @@ import { CurrentUser } from "../auth/current-user.decorator";
 import type { RequestUser } from "../auth/jwt.strategy";
 import { Audited } from "../audit/audited.decorator";
 import { CreateReportWindowDto, UpdateReportWindowDto } from "./dto/report-window.dto";
+import { assertNoDateProblems, changesAny, reportWindowDateProblems } from "../common/term-date-rules";
 
 @Injectable()
 export class ReportWindowService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(dto: CreateReportWindowDto, userId: string) {
+  /** Rejects dates that don't belong to the window's term — see term-date-rules.ts. */
+  private async assertDatesFitTerm(termId: string, dates: { inputOpensAt: Date; inputClosesAt: Date }) {
+    const term = await this.prisma.term.findUniqueOrThrow({ where: { id: termId } });
+    assertNoDateProblems("This report window", reportWindowDateProblems(term, dates));
+  }
+
+  async create(dto: CreateReportWindowDto, userId: string) {
+    await this.assertDatesFitTerm(dto.termId, dto);
     return this.prisma.reportWindow.create({ data: { ...dto, createdByUserId: userId } });
   }
 
-  update(id: string, dto: UpdateReportWindowDto) {
+  async update(id: string, dto: UpdateReportWindowDto) {
+    const existing = await this.prisma.reportWindow.findUniqueOrThrow({ where: { id } });
+    if (!changesAny(existing, dto, ["termId", "inputOpensAt", "inputClosesAt"])) {
+      return this.prisma.reportWindow.update({ where: { id }, data: dto });
+    }
+    await this.assertDatesFitTerm(dto.termId ?? existing.termId, {
+      inputOpensAt: dto.inputOpensAt ?? existing.inputOpensAt,
+      inputClosesAt: dto.inputClosesAt ?? existing.inputClosesAt,
+    });
     return this.prisma.reportWindow.update({ where: { id }, data: dto });
   }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarRange } from "lucide-react";
 import { apiFetch, ApiError } from "../../lib/api";
@@ -192,6 +193,9 @@ export function TermManager() {
                     {term.isCurrent && <Badge variant="success">Current</Badge>}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <Button asChild size="sm">
+                      <Link href={`/academic-structure/prepare?termId=${term.id}`}>Prepare</Link>
+                    </Button>
                     {!term.isCurrent && (
                       <Button type="button" variant="outline" size="sm" onClick={() => setCurrent(term.id)}>
                         Set current

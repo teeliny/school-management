@@ -1,8 +1,12 @@
 import { PartialType } from "@nestjs/mapped-types";
 import { Type } from "class-transformer";
-import { IsDate, IsEnum, IsInt, IsNumber, IsString, IsUUID, Min } from "class-validator";
+import { IsDate, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min } from "class-validator";
 import { AssessmentComponentType, ClassLevelCategory } from "@prisma/client";
 
+// The three dates are optional: a component copied into another term
+// (Prepare new term, or the Assessments page's "Copy structure") starts
+// DRAFT with no dates until Admin sets them — the sweep never moves a
+// dateless component (assessment-sweep.util.ts).
 export class CreateAssessmentComponentDto {
   @IsUUID()
   termId!: string;
@@ -23,17 +27,20 @@ export class CreateAssessmentComponentDto {
   @IsNumber()
   maxScore!: number;
 
+  @IsOptional()
   @Type(() => Date)
   @IsDate()
-  inputOpensAt!: Date;
+  inputOpensAt?: Date | null;
 
+  @IsOptional()
   @Type(() => Date)
   @IsDate()
-  inputClosesAt!: Date;
+  inputClosesAt?: Date | null;
 
+  @IsOptional()
   @Type(() => Date)
   @IsDate()
-  publishAt!: Date;
+  publishAt?: Date | null;
 }
 
 export class UpdateAssessmentComponentDto extends PartialType(CreateAssessmentComponentDto) {}

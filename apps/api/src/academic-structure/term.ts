@@ -1,5 +1,4 @@
 import { Body, Controller, Delete, Get, Injectable, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
-import { AssessmentComponentStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../casl/policies.guard";
@@ -7,6 +6,7 @@ import { CheckPolicies } from "../casl/check-policies.decorator";
 import { Audited } from "../audit/audited.decorator";
 import { CreateTermDto, UpdateTermDto } from "./dto/term.dto";
 import { StudentSubjectEnrollmentService } from "../subjects/student-subject-enrollment";
+import { copyAssessmentStructure, findPreviousTerm } from "./term-preparation";
 
 @Injectable()
 export class TermService {
@@ -30,28 +30,9 @@ export class TermService {
     return this.prisma.$transaction(async (tx) => {
       const term = await tx.term.create({ data: dto });
 
-      const previousTerm = await tx.term.findFirst({
-        where: { id: { not: term.id }, startDate: { lt: term.startDate } },
-        orderBy: { startDate: "desc" },
-      });
-
+      const previousTerm = await findPreviousTerm(tx, term);
       if (previousTerm) {
-        const priorComponents = await tx.assessmentComponent.findMany({ where: { termId: previousTerm.id } });
-        if (priorComponents.length > 0) {
-          await tx.assessmentComponent.createMany({
-            data: priorComponents.map((component) => ({
-              termId: term.id,
-              classLevelCategory: component.classLevelCategory,
-              type: component.type,
-              name: component.name,
-              sequence: component.sequence,
-              maxScore: component.maxScore,
-              status: AssessmentComponentStatus.DRAFT,
-              createdByUserId: component.createdByUserId,
-            })),
-            skipDuplicates: true,
-          });
-        }
+        await copyAssessmentStructure(tx, { fromTermId: previousTerm.id, toTermId: term.id });
       }
 
       return term;
