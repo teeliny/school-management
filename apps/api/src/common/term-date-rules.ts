@@ -110,3 +110,19 @@ export function assertNoDateProblems(subject: string, problems: string[]) {
     throw new BadRequestException(`${subject} ${problems.join("; ")}`);
   }
 }
+
+/**
+ * Whether an update actually moves any of these fields away from the
+ * stored row. Update paths only re-check dates when this is true, so a
+ * rename or a marks change on a row saved before the rules existed isn't
+ * refused over dates nobody touched. Edit forms resend every field, so
+ * this compares values rather than checking which keys are present.
+ */
+export function changesAny<K extends string>(
+  existing: Record<K, Date | string | null>,
+  dto: Partial<Record<K, Date | string | null | undefined>>,
+  keys: readonly K[],
+): boolean {
+  const value = (v: Date | string | null | undefined) => (v instanceof Date ? v.getTime() : v ?? null);
+  return keys.some((k) => dto[k] !== undefined && value(dto[k]) !== value(existing[k]));
+}

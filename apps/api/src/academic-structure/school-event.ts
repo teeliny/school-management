@@ -5,7 +5,7 @@ import { PoliciesGuard } from "../casl/policies.guard";
 import { CheckPolicies } from "../casl/check-policies.decorator";
 import { Audited } from "../audit/audited.decorator";
 import { CreateSchoolEventDto, UpdateSchoolEventDto } from "./dto/school-event.dto";
-import { assertNoDateProblems, eventDateProblems } from "../common/term-date-rules";
+import { assertNoDateProblems, changesAny, eventDateProblems } from "../common/term-date-rules";
 
 @Injectable()
 export class SchoolEventService {
@@ -32,6 +32,9 @@ export class SchoolEventService {
 
   async update(id: string, dto: UpdateSchoolEventDto) {
     const existing = await this.prisma.schoolEvent.findUniqueOrThrow({ where: { id } });
+    if (!changesAny(existing, dto, ["termId", "date", "endDate"])) {
+      return this.prisma.schoolEvent.update({ where: { id }, data: dto });
+    }
     await this.assertDatesValid({
       date: dto.date ?? existing.date,
       endDate: dto.endDate !== undefined ? dto.endDate : existing.endDate,

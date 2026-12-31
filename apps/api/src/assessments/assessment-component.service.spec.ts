@@ -175,4 +175,19 @@ describe("AssessmentComponentService date guard (dates must belong to the compon
     await service.update("c1", { inputClosesAt: new Date("2027-02-20T11:00:00Z") });
     expect(prisma.assessmentComponent.update).toHaveBeenCalledTimes(1);
   });
+
+  it("lets an edit that changes no date through, even when the stored dates break the rules", async () => {
+    const stale = {
+      termId: "t2",
+      inputOpensAt: new Date("2026-09-14T05:00:00Z"),
+      inputClosesAt: new Date("2026-10-22T11:00:00Z"),
+      publishAt: new Date("2026-12-17T07:00:00Z"),
+    };
+    prisma.assessmentComponent.findUniqueOrThrow.mockResolvedValue(stale);
+    // The edit form resends every field, unchanged dates included.
+    await service.update("c1", { name: "FIRST TEST", maxScore: 15, ...stale, inputOpensAt: new Date(stale.inputOpensAt) });
+    expect(prisma.assessmentComponent.update).toHaveBeenCalledTimes(1);
+    expect(prisma.term.findUniqueOrThrow).not.toHaveBeenCalled();
+    await expect(service.update("c1", { publishAt: new Date("2026-12-18T07:00:00Z") })).rejects.toThrow(/before 2ND TERM starts/);
+  });
 });

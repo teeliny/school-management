@@ -19,7 +19,7 @@ import { CurrentUser } from "../auth/current-user.decorator";
 import type { RequestUser } from "../auth/jwt.strategy";
 import { Audited } from "../audit/audited.decorator";
 import { CreateReportWindowDto, UpdateReportWindowDto } from "./dto/report-window.dto";
-import { assertNoDateProblems, reportWindowDateProblems } from "../common/term-date-rules";
+import { assertNoDateProblems, changesAny, reportWindowDateProblems } from "../common/term-date-rules";
 
 @Injectable()
 export class ReportWindowService {
@@ -38,6 +38,9 @@ export class ReportWindowService {
 
   async update(id: string, dto: UpdateReportWindowDto) {
     const existing = await this.prisma.reportWindow.findUniqueOrThrow({ where: { id } });
+    if (!changesAny(existing, dto, ["termId", "inputOpensAt", "inputClosesAt"])) {
+      return this.prisma.reportWindow.update({ where: { id }, data: dto });
+    }
     await this.assertDatesFitTerm(dto.termId ?? existing.termId, {
       inputOpensAt: dto.inputOpensAt ?? existing.inputOpensAt,
       inputClosesAt: dto.inputClosesAt ?? existing.inputClosesAt,

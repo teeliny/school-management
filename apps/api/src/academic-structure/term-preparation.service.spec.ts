@@ -14,7 +14,10 @@ function buildPrismaMock() {
     classSubjectTermStatus: { findMany: jest.fn() },
     classSubjectLevelStatus: { findMany: jest.fn() },
     studentSubjectEnrollment: { findMany: jest.fn() },
+    schoolHoliday: { findMany: jest.fn() },
+    schoolEvent: { findMany: jest.fn() },
     $transaction: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 }
 
@@ -83,6 +86,7 @@ describe("TermPreparationService.copyTimetable", () => {
     prisma.term.findUniqueOrThrow.mockResolvedValue(term2);
     prisma.term.findFirst.mockResolvedValue(term1);
     prisma.timetableSlot.count.mockResolvedValue(0);
+    prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma));
     prisma.staffAssignment.findMany.mockResolvedValue([
       { staffId: "staff-1", classArmId: "arm-1", subjectId: "math" },
       { staffId: "staff-1", classArmId: "arm-1", subjectId: "french" },
@@ -128,10 +132,24 @@ describe("TermPreparationService.copyTimetable", () => {
     });
   });
 
-  it("refuses when the term already has a timetable", async () => {
+  it("refuses when the term already has a timetable, re-checking under a per-term lock inside the transaction", async () => {
+    prisma.timetableSlot.findMany.mockResolvedValue([slot("ok")]);
     prisma.timetableSlot.count.mockResolvedValue(12);
     await expect(service.copyTimetable("t2", "admin")).rejects.toThrow(/already has 12 timetable slots/);
     expect(prisma.timetableSlot.createMany).not.toHaveBeenCalled();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.$executeRaw.mock.calls[0].slice(1)).toEqual(["timetable-copy:t2"]);
+    expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.timetableSlot.count.mock.invocationCallOrder[0]!);
+  });
+
+  it("ignores REJECTED slots when deciding whether the term already has a timetable", async () => {
+    prisma.timetableSlot.findMany.mockResolvedValue([slot("ok")]);
+    await service.copyTimetable("t2", "admin");
+    expect(prisma.timetableSlot.count.mock.calls[0][0].where).toEqual({
+      termId: "t2",
+      approvalStatus: { not: TimetableApprovalStatus.REJECTED },
+    });
+    expect(prisma.timetableSlot.createMany).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to copy across sessions (class arms belong to a session)", async () => {
@@ -204,5 +222,62 @@ describe("TermPreparationService.carryForwardElectives", () => {
   it("refuses when there's no earlier term", async () => {
     prisma.term.findFirst.mockResolvedValue(null);
     await expect(service.carryForwardElectives("t2")).rejects.toThrow(/no earlier term/);
+  });
+
+  it("runs several students at once and reports a student whose enrollMany throws instead of failing the batch", async () => {
+    const students = ["a", "b", "c", "d", "e", "f"];
+    prisma.studentSubjectEnrollment.findMany
+      .mockResolvedValueOnce(students.map((id) => enrollment(id, "physics")))
+      .mockResolvedValueOnce([]);
+    let inFlight = 0;
+    let peak = 0;
+    enrollments.enrollMany.mockImplementation(async ({ studentId }: { studentId: string }) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      if (studentId === "c") throw new Error("connection reset");
+      return { enrolled: ["physics"], failed: [] };
+    });
+
+    const result = await service.carryForwardElectives("t2");
+
+    expect(enrollments.enrollMany).toHaveBeenCalledTimes(6);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(result.created).toBe(5);
+    expect(result.skipped).toEqual([{ label: "C STU (ADM-c) · PHYSICS", reason: "connection reset" }]);
+  });
+});
+
+describe("TermPreparationService checklist items", () => {
+  let prisma: ReturnType<typeof buildPrismaMock>;
+  let service: TermPreparationService;
+  type Items = {
+    calendarItem(term: unknown): Promise<{ status: string; detail: string; issues: string[] }>;
+    timetableItem(term: unknown, previous: unknown, sameSession: boolean): Promise<{ status: string; detail: string; action: string | null }>;
+  };
+
+  beforeEach(() => {
+    prisma = buildPrismaMock();
+    service = new TermPreparationService(prisma as never, {} as never);
+    prisma.schoolEvent.findMany.mockResolvedValue([]);
+  });
+
+  it("finds holidays by date as well as by term, since a holiday's term is optional", async () => {
+    prisma.schoolHoliday.findMany.mockResolvedValue([{ name: "Mid-term break", date: new Date("2027-02-22") }]);
+    const result = await (service as unknown as Items).calendarItem(term2);
+    expect(prisma.schoolHoliday.findMany.mock.calls[0][0].where).toEqual({
+      OR: [{ termId: "t2" }, { date: { gte: term2.startDate, lte: term2.endDate } }],
+    });
+    expect(result.status).toBe("done");
+  });
+
+  it("doesn't count REJECTED slots as a timetable, and points pending ones at review instead of offering a copy", async () => {
+    prisma.timetableSlot.count.mockResolvedValueOnce(0).mockResolvedValueOnce(40);
+    const pending = await (service as unknown as Items).timetableItem(term2, term1, true);
+    expect(prisma.timetableSlot.count.mock.calls[0][0].where).toEqual({ termId: "t2", approvalStatus: TimetableApprovalStatus.APPROVED });
+    expect(pending).toMatchObject({ status: "todo", action: null });
+    expect(pending.detail).toMatch(/40 generated slots awaiting review/);
   });
 });

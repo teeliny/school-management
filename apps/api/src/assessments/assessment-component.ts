@@ -21,7 +21,7 @@ import {
 import { isStructureComplete } from "@school/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { studentInTermWhere } from "../common/student-status-scope";
-import { assertNoDateProblems, componentDateProblems } from "../common/term-date-rules";
+import { assertNoDateProblems, changesAny, componentDateProblems } from "../common/term-date-rules";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { PoliciesGuard } from "../casl/policies.guard";
 import { CheckPolicies } from "../casl/check-policies.decorator";
@@ -71,6 +71,9 @@ export class AssessmentComponentService {
 
   async update(id: string, dto: UpdateAssessmentComponentDto) {
     const existing = await this.prisma.assessmentComponent.findUniqueOrThrow({ where: { id } });
+    if (!changesAny(existing, dto, ["termId", "inputOpensAt", "inputClosesAt", "publishAt"])) {
+      return this.prisma.assessmentComponent.update({ where: { id }, data: dto });
+    }
     await this.assertDatesFitTerm(dto.termId ?? existing.termId, {
       inputOpensAt: dto.inputOpensAt !== undefined ? dto.inputOpensAt : existing.inputOpensAt,
       inputClosesAt: dto.inputClosesAt !== undefined ? dto.inputClosesAt : existing.inputClosesAt,

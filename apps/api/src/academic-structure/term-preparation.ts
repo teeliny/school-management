@@ -33,6 +33,12 @@ import { componentDateProblems, eventDateProblems, reportWindowDateProblems } fr
 
 type Tx = Prisma.TransactionClient | PrismaService;
 
+/** Students enrolled at once by carryForwardElectives. */
+const ELECTIVE_CONCURRENCY = 4;
+
+/** Generated slots still waiting on approval: they'd clash with a copied timetable. */
+const PENDING_SLOT_STATUSES = [TimetableApprovalStatus.DRAFT, TimetableApprovalStatus.PENDING_REVIEW];
+
 const DAY_LABEL: Record<string, string> = {
   MONDAY: "Mon",
   TUESDAY: "Tue",
@@ -272,7 +278,13 @@ export class TermPreparationService {
 
   private async calendarItem(term: Term): Promise<TermPreparationItem> {
     const [holidays, events] = await Promise.all([
-      this.prisma.schoolHoliday.findMany({ where: { termId: term.id }, orderBy: { date: "asc" } }),
+      // termId is optional on a holiday, so match by date as well, like the
+      // dashboard and attendance readers do; a row linked to this term but
+      // dated outside it is still listed so its problem gets flagged.
+      this.prisma.schoolHoliday.findMany({
+        where: { OR: [{ termId: term.id }, { date: { gte: term.startDate, lte: term.endDate } }] },
+        orderBy: { date: "asc" },
+      }),
       this.prisma.schoolEvent.findMany({ where: { termId: term.id }, orderBy: { date: "asc" } }),
     ]);
     const issues: string[] = [];
@@ -301,9 +313,21 @@ export class TermPreparationService {
   }
 
   private async timetableItem(term: Term, previous: Term | null, sameSession: boolean): Promise<TermPreparationItem> {
-    const count = await this.prisma.timetableSlot.count({ where: { termId: term.id } });
+    const [count, pending] = await Promise.all([
+      this.prisma.timetableSlot.count({ where: { termId: term.id, approvalStatus: TimetableApprovalStatus.APPROVED } }),
+      this.prisma.timetableSlot.count({ where: { termId: term.id, approvalStatus: { in: PENDING_SLOT_STATUSES } } }),
+    ]);
     if (count > 0) {
       return item({ key: "timetable", label: "Class timetable", status: "done", detail: `${plural(count, "slot")} on the timetable`, href: "/planner" });
+    }
+    if (pending > 0) {
+      return item({
+        key: "timetable",
+        label: "Class timetable",
+        status: "todo",
+        detail: `${plural(pending, "generated slot")} awaiting review — approve or reject them on the Planner`,
+        href: "/planner",
+      });
     }
     if (!previous || !sameSession) {
       return item({
@@ -486,17 +510,25 @@ export class TermPreparationService {
   async copyTimetable(termId: string, userId: string): Promise<TermPreparationResult> {
     const { term, previous: maybePrevious } = await this.loadTerms(termId);
     const previous = this.requireSameSessionPrevious(term, maybePrevious, "timetable");
-    const existing = await this.prisma.timetableSlot.count({ where: { termId: term.id } });
-    if (existing > 0) {
-      throw new BadRequestException(
-        `${term.name} already has ${plural(existing, "timetable slot")} — edit it on the Planner, or clear it first to copy ${previous.name}'s`,
-      );
-    }
-
     const plan = await this.planTimetableCopy(term, previous);
     const now = new Date();
-    if (plan.rows.length > 0) {
-      await this.prisma.timetableSlot.createMany({
+    // The emptiness check and the insert share one transaction under a
+    // per-term advisory lock, so two clicks at once can't both see an empty
+    // term and copy the timetable twice. REJECTED slots don't count as a
+    // timetable; DRAFT/PENDING_REVIEW ones do, since approving them later
+    // would clash with the copy.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`timetable-copy:${term.id}`}))`;
+      const existing = await tx.timetableSlot.count({
+        where: { termId: term.id, approvalStatus: { not: TimetableApprovalStatus.REJECTED } },
+      });
+      if (existing > 0) {
+        throw new BadRequestException(
+          `${term.name} already has ${plural(existing, "timetable slot")} — edit it on the Planner, or clear it first to copy ${previous.name}'s`,
+        );
+      }
+      if (plan.rows.length === 0) return;
+      await tx.timetableSlot.createMany({
         data: plan.rows.map((slot) => ({
           id: randomUUID(),
           classArmId: slot.classArmId,
@@ -515,7 +547,7 @@ export class TermPreparationService {
           approvedAt: now,
         })),
       });
-    }
+    });
     return {
       action: "timetable",
       created: plan.rows.length,
@@ -595,23 +627,38 @@ export class TermPreparationService {
 
     let created = 0;
     const skipped = [...plan.skipped];
-    for (const [studentId, list] of byStudent) {
-      const first = list[0];
-      if (!first) continue;
-      const { student, classArmId } = first;
-      const result = await this.enrollments.enrollMany({
-        studentId,
-        classArmId,
-        academicSessionId: term.academicSessionId,
-        termId: term.id,
-        subjectIds: list.map((e) => e.subjectId),
-      });
-      created += result.enrolled.length;
-      for (const failure of result.failed) {
-        const subjectName = list.find((e) => e.subjectId === failure.subjectId)?.subject.name ?? "subject";
-        skipped.push({ label: `${formatPersonName(student.user)} (${student.admissionNumber}) · ${subjectName}`, reason: failure.error });
+    // A few students at a time: one-by-one took ~10 s for 687 enrollments
+    // locally and could outlast the request on a big school or a slow link,
+    // while a small pool keeps well inside Prisma's connection limit. Each
+    // student's subjects still go through enrollMany in order.
+    const queue = [...byStudent.entries()];
+    const enrollNext = async (): Promise<void> => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [studentId, list] = next;
+        const first = list[0];
+        if (!first) continue;
+        const { student, classArmId } = first;
+        const label = (subjectName: string) => `${formatPersonName(student.user)} (${student.admissionNumber}) · ${subjectName}`;
+        try {
+          const result = await this.enrollments.enrollMany({
+            studentId,
+            classArmId,
+            academicSessionId: term.academicSessionId,
+            termId: term.id,
+            subjectIds: list.map((e) => e.subjectId),
+          });
+          created += result.enrolled.length;
+          for (const failure of result.failed) {
+            const subjectName = list.find((e) => e.subjectId === failure.subjectId)?.subject.name ?? "subject";
+            skipped.push({ label: label(subjectName), reason: failure.error });
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "Unknown error";
+          for (const e of list) skipped.push({ label: label(e.subject.name), reason });
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(ELECTIVE_CONCURRENCY, queue.length) }, enrollNext));
 
     return {
       action: "electives",

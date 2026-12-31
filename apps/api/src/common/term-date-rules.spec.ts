@@ -1,4 +1,4 @@
-import { componentDateProblems, eventDateProblems, reportWindowDateProblems } from "./term-date-rules";
+import { changesAny, componentDateProblems, eventDateProblems, reportWindowDateProblems } from "./term-date-rules";
 
 const term = { name: "2ND TERM", startDate: new Date("2027-01-11"), endDate: new Date("2027-04-16") };
 
@@ -76,5 +76,22 @@ describe("eventDateProblems", () => {
 
   it("only checks ordering for a school-wide event", () => {
     expect(eventDateProblems(null, { date: new Date("2026-03-03") })).toEqual([]);
+  });
+});
+
+describe("changesAny", () => {
+  const existing = { termId: "t2", opens: new Date("2027-01-10T23:00:00Z"), closes: null as Date | null };
+  const keys = ["termId", "opens", "closes"] as const;
+
+  it("is false for missing keys and for values equal to the stored ones", () => {
+    expect(changesAny(existing, {}, keys)).toBe(false);
+    expect(changesAny(existing, { termId: "t2", opens: new Date("2027-01-10T23:00:00Z"), closes: null }, keys)).toBe(false);
+  });
+
+  it("is true when a date, a cleared date or the term changes", () => {
+    expect(changesAny(existing, { opens: new Date("2027-01-11T23:00:00Z") }, keys)).toBe(true);
+    expect(changesAny(existing, { closes: new Date("2027-02-18T11:00:00Z") }, keys)).toBe(true);
+    expect(changesAny({ ...existing, closes: new Date("2027-02-18T11:00:00Z") }, { closes: null }, keys)).toBe(true);
+    expect(changesAny(existing, { termId: "t3" }, keys)).toBe(true);
   });
 });
